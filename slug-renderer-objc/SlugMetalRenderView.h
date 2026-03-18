@@ -45,6 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
                                                               error:(NSError * _Nullable * _Nullable)error;
 
 + (SlugSceneSummary *)sceneSummaryForText:(NSString *)text;
++ (SlugSceneSummary *)sceneSummaryForText:(NSString *)text fontName:(NSString *)fontName;
 + (BOOL)validateSpecializedShadersForDevice:(id<MTLDevice>)device;
 + (BOOL)validatePipelineForDevice:(id<MTLDevice>)device colorPixelFormat:(MTLPixelFormat)colorPixelFormat;
 
@@ -53,6 +54,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SlugMetalRenderView : MTKView
 
 @property (nonatomic, readonly) BOOL rendererReady;
+@property (nonatomic, copy) NSString *renderText;
+@property (nonatomic, copy) NSString *renderFontName;
 
 @end
 

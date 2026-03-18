@@ -20,11 +20,11 @@
     XCTAssertGreaterThan(summary.boundsMax.y, summary.boundsMin.y);
 }
 
-- (void)testSceneBuilderFiltersUnsupportedGlyphs {
+- (void)testSceneBuilderIncludesAvailableGlyphs {
     SlugSceneSummary *summary = [SlugRendererValidation sceneSummaryForText:@"S?L"];
 
-    XCTAssertEqual(summary.glyphCount, 2);
-    XCTAssertEqual(summary.vertexCount, 8);
+    XCTAssertEqual(summary.glyphCount, 3);
+    XCTAssertEqual(summary.vertexCount, 12);
 }
 
 - (void)testSpecializedShadersValidate {

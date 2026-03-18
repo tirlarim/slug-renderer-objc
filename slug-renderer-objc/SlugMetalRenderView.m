@@ -1,8 +1,11 @@
 #import "SlugMetalRenderView.h"
+#import <CoreText/CoreText.h>
 #import <float.h>
 #import <math.h>
 
 static NSString * const SlugRendererErrorDomain = @"com.tirlarim.slug-renderer";
+static NSString * const SlugDefaultText = @"SLUG";
+static NSString * const SlugDefaultFontName = @"Helvetica-Bold";
 
 enum {
     SlugBufferIndexParams = 0,
@@ -66,6 +69,7 @@ typedef struct {
 
 @interface SlugTextRendererObjC : NSObject <MTKViewDelegate>
 - (nullable instancetype)initWithMTKView:(MTKView *)mtkView;
+- (BOOL)updateSceneWithText:(NSString *)text fontName:(NSString *)fontName;
 @end
 
 @interface SlugMetalRenderView ()
@@ -186,60 +190,220 @@ static SlugCurve SlugLineCurve(SlugFloat2 a, SlugFloat2 b) {
     return curve;
 }
 
-static NSArray<NSValue *> *SlugRectCurves(float x, float y, float width, float height) {
-    SlugFloat2 p0 = {x, y};
-    SlugFloat2 p1 = {x + width, y};
-    SlugFloat2 p2 = {x + width, y + height};
-    SlugFloat2 p3 = {x, y + height};
+typedef struct {
+    __unsafe_unretained NSMutableArray<NSValue *> *curves;
+    SlugFloat2 currentPoint;
+    SlugFloat2 contourStart;
+    BOOL hasCurrentPoint;
+    BOOL hasContourStart;
+} SlugPathBuilderState;
 
-    return @[
-        SlugCurveValue(SlugLineCurve(p0, p1)),
-        SlugCurveValue(SlugLineCurve(p1, p2)),
-        SlugCurveValue(SlugLineCurve(p2, p3)),
-        SlugCurveValue(SlugLineCurve(p3, p0)),
-    ];
+static inline SlugFloat2 SlugPointToFloat2(CGPoint point) {
+    return (SlugFloat2){(float)point.x, (float)point.y};
 }
 
-static NSDictionary<NSString *, NSDictionary *> *SlugMakeGlyphDefinitions(void) {
-    SlugFloat4 textColor = {0.97f, 0.98f, 1.0f, 1.0f};
+static inline SlugFloat2 SlugEvaluateCubic(SlugFloat2 p0, SlugFloat2 p1, SlugFloat2 p2, SlugFloat2 p3, float t) {
+    float u = 1.0f - t;
+    float uu = u * u;
+    float tt = t * t;
+    float uuu = uu * u;
+    float ttt = tt * t;
+    return (SlugFloat2){
+        uuu * p0.x + 3.0f * uu * t * p1.x + 3.0f * u * tt * p2.x + ttt * p3.x,
+        uuu * p0.y + 3.0f * uu * t * p1.y + 3.0f * u * tt * p2.y + ttt * p3.y,
+    };
+}
 
-    NSMutableArray<NSValue *> *sCurves = [NSMutableArray array];
-    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.80f, 1.00f, 0.20f)];
-    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.50f, 0.22f, 0.30f)];
-    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.40f, 1.00f, 0.20f)];
-    [sCurves addObjectsFromArray:SlugRectCurves(0.78f, 0.10f, 0.22f, 0.30f)];
-    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+static inline float SlugDistance(SlugFloat2 a, SlugFloat2 b) {
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    return sqrtf(dx * dx + dy * dy);
+}
 
-    NSMutableArray<NSValue *> *lCurves = [NSMutableArray array];
-    [lCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 0.22f, 1.00f)];
-    [lCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+static void SlugAppendCubicAsQuadratics(NSMutableArray<NSValue *> *curves,
+                                        SlugFloat2 p0,
+                                        SlugFloat2 p1,
+                                        SlugFloat2 p2,
+                                        SlugFloat2 p3) {
+    float roughLength = SlugDistance(p0, p1) + SlugDistance(p1, p2) + SlugDistance(p2, p3);
+    NSUInteger segments = (NSUInteger)ceilf(fmaxf(4.0f, fminf(18.0f, roughLength * 6.0f)));
 
-    NSMutableArray<NSValue *> *uCurves = [NSMutableArray array];
-    [uCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.20f, 0.22f, 0.80f)];
-    [uCurves addObjectsFromArray:SlugRectCurves(0.78f, 0.20f, 0.22f, 0.80f)];
-    [uCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+    for (NSUInteger i = 0; i < segments; ++i) {
+        float t0 = (float)i / (float)segments;
+        float t1 = (float)(i + 1) / (float)segments;
+        float tm = (t0 + t1) * 0.5f;
 
-    NSMutableArray<NSValue *> *gCurves = [NSMutableArray array];
-    [gCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.80f, 1.00f, 0.20f)];
-    [gCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 0.22f, 1.00f)];
-    [gCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
-    [gCurves addObjectsFromArray:SlugRectCurves(0.78f, 0.00f, 0.22f, 0.52f)];
-    [gCurves addObjectsFromArray:SlugRectCurves(0.46f, 0.40f, 0.54f, 0.20f)];
-
-    NSDictionary *(^glyphDef)(NSArray<NSValue *> *, NSNumber *) = ^NSDictionary *(NSArray<NSValue *> *curves, NSNumber *advance) {
-        return @{
-            @"curves": curves,
-            @"advance": advance,
-            @"color": SlugFloat4Value(textColor),
+        SlugFloat2 a = SlugEvaluateCubic(p0, p1, p2, p3, t0);
+        SlugFloat2 b = SlugEvaluateCubic(p0, p1, p2, p3, t1);
+        SlugFloat2 m = SlugEvaluateCubic(p0, p1, p2, p3, tm);
+        SlugFloat2 q = (SlugFloat2){
+            2.0f * m.x - 0.5f * (a.x + b.x),
+            2.0f * m.y - 0.5f * (a.y + b.y),
         };
-    };
 
-    return @{
-        @"S": glyphDef(sCurves, @1.20f),
-        @"L": glyphDef(lCurves, @1.20f),
-        @"U": glyphDef(uCurves, @1.20f),
-        @"G": glyphDef(gCurves, @1.20f),
+        SlugCurve curve;
+        curve.p1 = a;
+        curve.p2 = q;
+        curve.p3 = b;
+        [curves addObject:SlugCurveValue(curve)];
+    }
+}
+
+static void SlugPathElementApplier(void *info, const CGPathElement *element) {
+    SlugPathBuilderState *state = (SlugPathBuilderState *)info;
+    if (state == NULL || element == NULL) {
+        return;
+    }
+
+    switch (element->type) {
+        case kCGPathElementMoveToPoint: {
+            SlugFloat2 point = SlugPointToFloat2(element->points[0]);
+            state->currentPoint = point;
+            state->contourStart = point;
+            state->hasCurrentPoint = YES;
+            state->hasContourStart = YES;
+            break;
+        }
+        case kCGPathElementAddLineToPoint: {
+            if (!state->hasCurrentPoint) {
+                break;
+            }
+            SlugFloat2 endPoint = SlugPointToFloat2(element->points[0]);
+            [state->curves addObject:SlugCurveValue(SlugLineCurve(state->currentPoint, endPoint))];
+            state->currentPoint = endPoint;
+            break;
+        }
+        case kCGPathElementAddQuadCurveToPoint: {
+            if (!state->hasCurrentPoint) {
+                break;
+            }
+            SlugCurve curve;
+            curve.p1 = state->currentPoint;
+            curve.p2 = SlugPointToFloat2(element->points[0]);
+            curve.p3 = SlugPointToFloat2(element->points[1]);
+            [state->curves addObject:SlugCurveValue(curve)];
+            state->currentPoint = curve.p3;
+            break;
+        }
+        case kCGPathElementAddCurveToPoint: {
+            if (!state->hasCurrentPoint) {
+                break;
+            }
+            SlugFloat2 c1 = SlugPointToFloat2(element->points[0]);
+            SlugFloat2 c2 = SlugPointToFloat2(element->points[1]);
+            SlugFloat2 endPoint = SlugPointToFloat2(element->points[2]);
+            SlugAppendCubicAsQuadratics(state->curves, state->currentPoint, c1, c2, endPoint);
+            state->currentPoint = endPoint;
+            break;
+        }
+        case kCGPathElementCloseSubpath: {
+            if (state->hasCurrentPoint && state->hasContourStart) {
+                SlugFloat2 endPoint = state->contourStart;
+                if (SlugDistance(state->currentPoint, endPoint) > 0.00001f) {
+                    [state->curves addObject:SlugCurveValue(SlugLineCurve(state->currentPoint, endPoint))];
+                }
+                state->currentPoint = endPoint;
+            }
+            break;
+        }
+    }
+}
+
+static NSArray<NSValue *> *SlugCurvesForGlyph(CTFontRef font, CGGlyph glyph) {
+    if (font == NULL) {
+        return @[];
+    }
+
+    CGPathRef glyphPath = CTFontCreatePathForGlyph(font, glyph, NULL);
+    if (glyphPath == NULL) {
+        return @[];
+    }
+
+    NSMutableArray<NSValue *> *curves = [NSMutableArray array];
+    SlugPathBuilderState state = {
+        .curves = curves,
+        .currentPoint = (SlugFloat2){0.0f, 0.0f},
+        .contourStart = (SlugFloat2){0.0f, 0.0f},
+        .hasCurrentPoint = NO,
+        .hasContourStart = NO,
     };
+    CGPathApply(glyphPath, &state, SlugPathElementApplier);
+    CGPathRelease(glyphPath);
+    return curves;
+}
+
+static CTFontRef SlugCreateSceneFont(NSString *fontName) {
+    NSString *resolvedName = (fontName.length > 0) ? fontName : SlugDefaultFontName;
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)resolvedName, 1.0, NULL);
+    if (font != NULL) {
+        return font;
+    }
+    return CTFontCreateWithName((__bridge CFStringRef)SlugDefaultFontName, 1.0, NULL);
+}
+
+static NSArray<NSDictionary<NSString *, NSNumber *> *> *SlugShapeGlyphRuns(NSString *text, CTFontRef font) {
+    if (text.length == 0 || font == NULL) {
+        return @[];
+    }
+
+    NSDictionary<NSAttributedStringKey, id> *attributes = @{
+        (__bridge NSAttributedStringKey)kCTFontAttributeName: (__bridge id)font,
+    };
+    NSAttributedString *attributedText = [[NSAttributedString alloc] initWithString:text attributes:attributes];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attributedText);
+    if (line == NULL) {
+        return @[];
+    }
+
+    NSMutableArray<NSDictionary<NSString *, NSNumber *> *> *layout = [NSMutableArray array];
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    CFIndex runCount = CFArrayGetCount(runs);
+    for (CFIndex runIndex = 0; runIndex < runCount; ++runIndex) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
+        CFIndex glyphCount = CTRunGetGlyphCount(run);
+        if (glyphCount <= 0) {
+            continue;
+        }
+
+        CGGlyph *glyphs = calloc((size_t)glyphCount, sizeof(CGGlyph));
+        CGSize *advances = calloc((size_t)glyphCount, sizeof(CGSize));
+        if (glyphs == NULL || advances == NULL) {
+            free(glyphs);
+            free(advances);
+            continue;
+        }
+
+        CTRunGetGlyphs(run, CFRangeMake(0, glyphCount), glyphs);
+        CTRunGetAdvances(run, CFRangeMake(0, glyphCount), advances);
+
+        for (CFIndex glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex) {
+            [layout addObject:@{
+                @"glyph": @((uint32_t)glyphs[glyphIndex]),
+                @"advance": @((float)advances[glyphIndex].width),
+            }];
+        }
+
+        free(glyphs);
+        free(advances);
+    }
+
+    CFRelease(line);
+    return layout;
+}
+
+static SlugPackedScene *SlugMakeEmptyScene(void) {
+    SlugPackedScene *scene = [SlugPackedScene new];
+    scene.verticesData = [NSMutableData data];
+    scene.curveTextureWidth = 1;
+    scene.curveTextureHeight = 1;
+    scene.curveTexelsData = [NSMutableData dataWithLength:sizeof(vector_float4)];
+    scene.bandTextureWidth = 4096;
+    scene.bandTextureHeight = 1;
+    scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(vector_uint2)];
+    scene.boundsMin = (vector_float2){0.0f, 0.0f};
+    scene.boundsMax = (vector_float2){1.0f, 1.0f};
+    scene.glyphCount = 0;
+    return scene;
 }
 
 static void SlugGlyphBounds(NSArray<NSValue *> *curves, SlugFloat2 *outMin, SlugFloat2 *outMax) {
@@ -266,41 +430,46 @@ static void SlugGlyphBounds(NSArray<NSValue *> *curves, SlugFloat2 *outMin, Slug
     *outMax = maxPoint;
 }
 
-static SlugPackedScene *SlugBuildScene(NSString *text) {
-    NSDictionary<NSString *, NSDictionary *> *glyphDefinitions = SlugMakeGlyphDefinitions();
-
-    NSMutableArray<NSString *> *characters = [NSMutableArray array];
-    [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
-                             options:NSStringEnumerationByComposedCharacterSequences
-                          usingBlock:^(NSString * _Nullable substring, NSRange __unused substringRange, NSRange __unused enclosingRange, BOOL * __unused stop) {
-        if (substring != nil && glyphDefinitions[substring] != nil) {
-            [characters addObject:substring];
+static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
+    CTFontRef font = SlugCreateSceneFont(fontName);
+    NSArray<NSDictionary<NSString *, NSNumber *> *> *layout = SlugShapeGlyphRuns(text, font);
+    if (layout.count == 0) {
+        if (font != NULL) {
+            CFRelease(font);
         }
-    }];
+        return SlugMakeEmptyScene();
+    }
+
+    SlugFloat4 textColor = {0.97f, 0.98f, 1.0f, 1.0f};
+    NSMutableOrderedSet<NSNumber *> *uniqueGlyphs = [[NSMutableOrderedSet alloc] init];
+    for (NSDictionary<NSString *, NSNumber *> *entry in layout) {
+        [uniqueGlyphs addObject:entry[@"glyph"]];
+    }
+
+    NSMutableDictionary<NSNumber *, NSDictionary *> *glyphDefinitions = [NSMutableDictionary dictionary];
+    NSUInteger totalCurveTexels = 0;
+    for (NSNumber *glyphNumber in uniqueGlyphs) {
+        CGGlyph glyph = (CGGlyph)glyphNumber.unsignedIntValue;
+        NSArray<NSValue *> *curves = SlugCurvesForGlyph(font, glyph);
+        if (curves.count == 0) {
+            continue;
+        }
+        totalCurveTexels += curves.count * 2;
+        glyphDefinitions[glyphNumber] = @{
+            @"curves": curves,
+            @"color": SlugFloat4Value(textColor),
+        };
+    }
+
+    if (font != NULL) {
+        CFRelease(font);
+    }
+
+    if (glyphDefinitions.count == 0) {
+        return SlugMakeEmptyScene();
+    }
 
     SlugPackedScene *scene = [SlugPackedScene new];
-    if (characters.count == 0) {
-        scene.verticesData = [NSMutableData data];
-        scene.curveTextureWidth = 1;
-        scene.curveTextureHeight = 1;
-        scene.curveTexelsData = [NSMutableData dataWithLength:sizeof(vector_float4)];
-        scene.bandTextureWidth = 4096;
-        scene.bandTextureHeight = 1;
-        scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(vector_uint2)];
-        scene.boundsMin = (vector_float2){0.0f, 0.0f};
-        scene.boundsMax = (vector_float2){1.0f, 1.0f};
-        scene.glyphCount = 0;
-        return scene;
-    }
-
-    NSMutableOrderedSet<NSString *> *uniqueCharacters = [NSMutableOrderedSet orderedSetWithArray:characters];
-
-    NSUInteger totalCurveTexels = 0;
-    for (NSString *character in uniqueCharacters) {
-        NSDictionary *definition = glyphDefinitions[character];
-        NSArray *curves = definition[@"curves"];
-        totalCurveTexels += curves.count * 2;
-    }
 
     scene.curveTextureWidth = MIN(4096, MAX(64, totalCurveTexels));
     scene.curveTextureHeight = MAX(1, (totalCurveTexels + scene.curveTextureWidth - 1) / scene.curveTextureWidth);
@@ -310,11 +479,14 @@ static SlugPackedScene *SlugBuildScene(NSString *text) {
     scene.bandTextureWidth = 4096;
     NSMutableArray<NSValue *> *bandEntries = [NSMutableArray array];
 
-    NSMutableDictionary<NSString *, NSDictionary *> *glyphMap = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSDictionary *> *glyphMap = [NSMutableDictionary dictionary];
     NSUInteger curveWriteIndex = 0;
 
-    for (NSString *character in uniqueCharacters) {
-        NSDictionary *definition = glyphDefinitions[character];
+    for (NSNumber *glyphNumber in uniqueGlyphs) {
+        NSDictionary *definition = glyphDefinitions[glyphNumber];
+        if (definition == nil) {
+            continue;
+        }
         NSArray<NSValue *> *curves = definition[@"curves"];
 
         SlugFloat2 boundsMin;
@@ -379,13 +551,12 @@ static SlugPackedScene *SlugBuildScene(NSString *text) {
             [bandEntries addObject:curveLocations[index]];
         }
 
-        glyphMap[character] = @{
+        glyphMap[glyphNumber] = @{
             @"texLocationBits": @(SlugPackGlyphLocation(glyphStartCoord.x, glyphStartCoord.y)),
             @"texBandBits": @(SlugPackBandInfo(0, 0, NO)),
             @"bandTransform": SlugFloat4Value((SlugFloat4){0.0f, 0.0f, 0.0f, 0.0f}),
             @"boundsMin": SlugFloat2Value(boundsMin),
             @"boundsMax": SlugFloat2Value(boundsMax),
-            @"advance": definition[@"advance"],
             @"color": definition[@"color"],
         };
     }
@@ -403,9 +574,12 @@ static SlugPackedScene *SlugBuildScene(NSString *text) {
     SlugFloat2 boundsMin = {FLT_MAX, FLT_MAX};
     SlugFloat2 boundsMax = {-FLT_MAX, -FLT_MAX};
 
-    for (NSString *character in characters) {
-        NSDictionary *glyph = glyphMap[character];
+    for (NSDictionary<NSString *, NSNumber *> *entry in layout) {
+        NSNumber *glyphNumber = entry[@"glyph"];
+        NSDictionary *glyph = glyphMap[glyphNumber];
+        float advance = entry[@"advance"].floatValue;
         if (glyph == nil) {
+            penX += advance;
             continue;
         }
 
@@ -460,7 +634,7 @@ static SlugPackedScene *SlugBuildScene(NSString *text) {
         };
 
         [scene.verticesData appendBytes:vertices length:sizeof(vertices)];
-        penX += [glyph[@"advance"] floatValue];
+        penX += advance;
     }
 
     if (!SlugIsFiniteFloat2(boundsMin) || !SlugIsFiniteFloat2(boundsMax)) {
@@ -625,7 +799,11 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 }
 
 + (SlugSceneSummary *)sceneSummaryForText:(NSString *)text {
-    SlugPackedScene *scene = SlugBuildScene(text);
+    return [self sceneSummaryForText:text fontName:SlugDefaultFontName];
+}
+
++ (SlugSceneSummary *)sceneSummaryForText:(NSString *)text fontName:(NSString *)fontName {
+    SlugPackedScene *scene = SlugBuildScene(text, fontName);
     return [[SlugSceneSummary alloc] initWithGlyphCount:(NSInteger)scene.glyphCount
                                             vertexCount:(NSInteger)(scene.verticesData.length / sizeof(SlugVertex))
                                       curveTextureWidth:(NSInteger)scene.curveTextureWidth
@@ -672,6 +850,7 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 #pragma mark - Renderer
 
 @interface SlugTextRendererObjC ()
+@property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @property (nonatomic, strong) id<MTLRenderPipelineState> pipelineState;
 @property (nonatomic, strong) id<MTLBuffer> vertexBuffer;
@@ -681,6 +860,8 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 @property (nonatomic) NSUInteger glyphCount;
 @property (nonatomic) vector_float2 sceneBoundsMin;
 @property (nonatomic) vector_float2 sceneBoundsMax;
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, copy) NSString *fontName;
 @end
 
 @implementation SlugTextRendererObjC
@@ -695,16 +876,12 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
     if (device == nil) {
         return nil;
     }
+    self.device = device;
 
     _queue = [device newCommandQueue];
     if (_queue == nil) {
         return nil;
     }
-
-    SlugPackedScene *scene = SlugBuildScene(@"SLUG");
-    _glyphCount = scene.glyphCount;
-    _sceneBoundsMin = scene.boundsMin;
-    _sceneBoundsMax = scene.boundsMax;
 
     NSError *libraryError = nil;
     id<MTLLibrary> library = [SlugRendererValidation makeDefaultLibraryForDevice:device error:&libraryError];
@@ -721,27 +898,59 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
         return nil;
     }
 
-    _vertexBuffer = [device newBufferWithBytes:scene.verticesData.bytes
-                                        length:scene.verticesData.length
-                                       options:MTLResourceStorageModeShared];
-    if (_vertexBuffer == nil) {
-        return nil;
-    }
-
     _paramsBuffer = [device newBufferWithLength:sizeof(SlugParamsGPU)
                                         options:MTLResourceStorageModeShared];
     if (_paramsBuffer == nil) {
         return nil;
     }
 
-    _curveTexture = [self makeCurveTextureWithDevice:device scene:scene];
-    _bandTexture = [self makeBandTextureWithDevice:device scene:scene];
-    if (_curveTexture == nil || _bandTexture == nil) {
+    _text = [SlugDefaultText copy];
+    _fontName = [SlugDefaultFontName copy];
+    if (![self updateSceneWithText:_text fontName:_fontName]) {
         return nil;
     }
 
     [self updateParamsWithViewport:mtkView.drawableSize];
     return self;
+}
+
+- (BOOL)updateSceneWithText:(NSString *)text fontName:(NSString *)fontName {
+    if (self.device == nil) {
+        return NO;
+    }
+
+    NSString *resolvedText = (text.length > 0) ? text : SlugDefaultText;
+    NSString *resolvedFontName = (fontName.length > 0) ? fontName : SlugDefaultFontName;
+    SlugPackedScene *scene = SlugBuildScene(resolvedText, resolvedFontName);
+
+    id<MTLBuffer> vertexBuffer = nil;
+    if (scene.verticesData.length > 0) {
+        vertexBuffer = [self.device newBufferWithBytes:scene.verticesData.bytes
+                                                length:scene.verticesData.length
+                                               options:MTLResourceStorageModeShared];
+    } else {
+        vertexBuffer = [self.device newBufferWithLength:sizeof(SlugVertex)
+                                                options:MTLResourceStorageModeShared];
+    }
+    if (vertexBuffer == nil) {
+        return NO;
+    }
+
+    id<MTLTexture> curveTexture = [self makeCurveTextureWithDevice:self.device scene:scene];
+    id<MTLTexture> bandTexture = [self makeBandTextureWithDevice:self.device scene:scene];
+    if (curveTexture == nil || bandTexture == nil) {
+        return NO;
+    }
+
+    self.vertexBuffer = vertexBuffer;
+    self.curveTexture = curveTexture;
+    self.bandTexture = bandTexture;
+    self.glyphCount = scene.glyphCount;
+    self.sceneBoundsMin = scene.boundsMin;
+    self.sceneBoundsMax = scene.boundsMax;
+    self.text = resolvedText;
+    self.fontName = resolvedFontName;
+    return YES;
 }
 
 - (id<MTLTexture>)makeCurveTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
@@ -884,9 +1093,35 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
     self.enableSetNeedsDisplay = NO;
     self.paused = NO;
 
+    _renderText = [SlugDefaultText copy];
+    _renderFontName = [SlugDefaultFontName copy];
     self.renderer = [[SlugTextRendererObjC alloc] initWithMTKView:self];
-    self.rendererReady = (self.renderer != nil);
+    self.rendererReady = (self.renderer != nil) && [self.renderer updateSceneWithText:self.renderText fontName:self.renderFontName];
     self.delegate = self.renderer;
+}
+
+- (void)setRenderText:(NSString *)renderText {
+    NSString *resolvedText = (renderText.length > 0) ? renderText : SlugDefaultText;
+    if ([_renderText isEqualToString:resolvedText]) {
+        return;
+    }
+
+    _renderText = [resolvedText copy];
+    if (self.renderer != nil) {
+        [self.renderer updateSceneWithText:_renderText fontName:self.renderFontName];
+    }
+}
+
+- (void)setRenderFontName:(NSString *)renderFontName {
+    NSString *resolvedFontName = (renderFontName.length > 0) ? renderFontName : SlugDefaultFontName;
+    if ([_renderFontName isEqualToString:resolvedFontName]) {
+        return;
+    }
+
+    _renderFontName = [resolvedFontName copy];
+    if (self.renderer != nil) {
+        [self.renderer updateSceneWithText:self.renderText fontName:_renderFontName];
+    }
 }
 
 @end
