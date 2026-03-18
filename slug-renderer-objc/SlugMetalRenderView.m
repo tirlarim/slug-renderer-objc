@@ -1,0 +1,892 @@
+#import "SlugMetalRenderView.h"
+#import <float.h>
+#import <math.h>
+
+static NSString * const SlugRendererErrorDomain = @"com.tirlarim.slug-renderer";
+
+enum {
+    SlugBufferIndexParams = 0,
+    SlugTextureIndexCurve = 0,
+    SlugTextureIndexBand = 1,
+    SlugFunctionConstantEvenOdd = 0,
+    SlugFunctionConstantWeight = 1,
+};
+
+typedef struct {
+    float x;
+    float y;
+} SlugFloat2;
+
+typedef struct {
+    float x;
+    float y;
+    float z;
+    float w;
+} SlugFloat4;
+
+typedef struct {
+    uint32_t x;
+    uint32_t y;
+} SlugUInt2;
+
+typedef struct {
+    SlugFloat2 p1;
+    SlugFloat2 p2;
+    SlugFloat2 p3;
+} SlugCurve;
+
+typedef struct {
+    vector_float4 pos;
+    vector_float4 tex;
+    vector_float4 jac;
+    vector_float4 bnd;
+    vector_float4 col;
+} SlugVertex;
+
+typedef struct {
+    vector_float4 slug_matrix[4];
+    vector_float4 slug_viewport;
+} SlugParamsGPU;
+
+@interface SlugPackedScene : NSObject
+@property (nonatomic, strong) NSMutableData *verticesData;
+@property (nonatomic, strong) NSMutableData *curveTexelsData;
+@property (nonatomic, strong) NSMutableData *bandTexelsData;
+@property (nonatomic) NSUInteger glyphCount;
+@property (nonatomic) NSUInteger curveTextureWidth;
+@property (nonatomic) NSUInteger curveTextureHeight;
+@property (nonatomic) NSUInteger bandTextureWidth;
+@property (nonatomic) NSUInteger bandTextureHeight;
+@property (nonatomic) vector_float2 boundsMin;
+@property (nonatomic) vector_float2 boundsMax;
+@end
+
+@implementation SlugPackedScene
+@end
+
+@interface SlugTextRendererObjC : NSObject <MTKViewDelegate>
+- (nullable instancetype)initWithMTKView:(MTKView *)mtkView;
+@end
+
+@interface SlugMetalRenderView ()
+@property (nonatomic, strong, nullable) SlugTextRendererObjC *renderer;
+@property (nonatomic, readwrite) BOOL rendererReady;
+@end
+
+@implementation SlugSceneSummary
+
+- (instancetype)initWithGlyphCount:(NSInteger)glyphCount
+                       vertexCount:(NSInteger)vertexCount
+                 curveTextureWidth:(NSInteger)curveTextureWidth
+                curveTextureHeight:(NSInteger)curveTextureHeight
+                  bandTextureWidth:(NSInteger)bandTextureWidth
+                 bandTextureHeight:(NSInteger)bandTextureHeight
+                         boundsMin:(vector_float2)boundsMin
+                         boundsMax:(vector_float2)boundsMax {
+    self = [super init];
+    if (self) {
+        _glyphCount = glyphCount;
+        _vertexCount = vertexCount;
+        _curveTextureWidth = curveTextureWidth;
+        _curveTextureHeight = curveTextureHeight;
+        _bandTextureWidth = bandTextureWidth;
+        _bandTextureHeight = bandTextureHeight;
+        _boundsMin = boundsMin;
+        _boundsMax = boundsMax;
+    }
+    return self;
+}
+
+@end
+
+#pragma mark - Helpers
+
+static inline float SlugPackUIntAsFloat(uint32_t value) {
+    union {
+        uint32_t u;
+        float f;
+    } bits;
+    bits.u = value;
+    return bits.f;
+}
+
+static inline SlugUInt2 SlugLinearToTexelCoord(NSUInteger index, NSUInteger width) {
+    SlugUInt2 result;
+    result.x = (uint32_t)(index % width);
+    result.y = (uint32_t)(index / width);
+    return result;
+}
+
+static inline uint32_t SlugPackGlyphLocation(uint32_t x, uint32_t y) {
+    return (x & 0xFFFFU) | ((y & 0xFFFFU) << 16U);
+}
+
+static inline uint32_t SlugPackBandInfo(uint32_t maxX, uint32_t maxY, BOOL evenOddFlag) {
+    uint32_t evenOddBits = evenOddFlag ? 0x1000U : 0U;
+    return (maxX & 0xFFU) | evenOddBits | ((maxY & 0xFFU) << 16U);
+}
+
+static inline BOOL SlugIsFiniteFloat2(SlugFloat2 value) {
+    return isfinite(value.x) && isfinite(value.y);
+}
+
+static inline vector_float2 SlugFloat2ToVector(SlugFloat2 value) {
+    return (vector_float2){value.x, value.y};
+}
+
+static inline vector_float4 SlugFloat4ToVector(SlugFloat4 value) {
+    return (vector_float4){value.x, value.y, value.z, value.w};
+}
+
+static inline NSValue *SlugCurveValue(SlugCurve curve) {
+    return [NSValue valueWithBytes:&curve objCType:@encode(SlugCurve)];
+}
+
+static inline SlugCurve SlugCurveFromValue(NSValue *value) {
+    SlugCurve curve;
+    [value getValue:&curve];
+    return curve;
+}
+
+static inline NSValue *SlugFloat2Value(SlugFloat2 value) {
+    return [NSValue valueWithBytes:&value objCType:@encode(SlugFloat2)];
+}
+
+static inline SlugFloat2 SlugFloat2FromValue(NSValue *value) {
+    SlugFloat2 result;
+    [value getValue:&result];
+    return result;
+}
+
+static inline NSValue *SlugFloat4Value(SlugFloat4 value) {
+    return [NSValue valueWithBytes:&value objCType:@encode(SlugFloat4)];
+}
+
+static inline SlugFloat4 SlugFloat4FromValue(NSValue *value) {
+    SlugFloat4 result;
+    [value getValue:&result];
+    return result;
+}
+
+static inline NSValue *SlugUInt2Value(SlugUInt2 value) {
+    return [NSValue valueWithBytes:&value objCType:@encode(SlugUInt2)];
+}
+
+static inline SlugUInt2 SlugUInt2FromValue(NSValue *value) {
+    SlugUInt2 result;
+    [value getValue:&result];
+    return result;
+}
+
+static SlugCurve SlugLineCurve(SlugFloat2 a, SlugFloat2 b) {
+    SlugCurve curve;
+    curve.p1 = a;
+    curve.p2 = (SlugFloat2){(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
+    curve.p3 = b;
+    return curve;
+}
+
+static NSArray<NSValue *> *SlugRectCurves(float x, float y, float width, float height) {
+    SlugFloat2 p0 = {x, y};
+    SlugFloat2 p1 = {x + width, y};
+    SlugFloat2 p2 = {x + width, y + height};
+    SlugFloat2 p3 = {x, y + height};
+
+    return @[
+        SlugCurveValue(SlugLineCurve(p0, p1)),
+        SlugCurveValue(SlugLineCurve(p1, p2)),
+        SlugCurveValue(SlugLineCurve(p2, p3)),
+        SlugCurveValue(SlugLineCurve(p3, p0)),
+    ];
+}
+
+static NSDictionary<NSString *, NSDictionary *> *SlugMakeGlyphDefinitions(void) {
+    SlugFloat4 textColor = {0.97f, 0.98f, 1.0f, 1.0f};
+
+    NSMutableArray<NSValue *> *sCurves = [NSMutableArray array];
+    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.80f, 1.00f, 0.20f)];
+    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.50f, 0.22f, 0.30f)];
+    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.40f, 1.00f, 0.20f)];
+    [sCurves addObjectsFromArray:SlugRectCurves(0.78f, 0.10f, 0.22f, 0.30f)];
+    [sCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+
+    NSMutableArray<NSValue *> *lCurves = [NSMutableArray array];
+    [lCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 0.22f, 1.00f)];
+    [lCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+
+    NSMutableArray<NSValue *> *uCurves = [NSMutableArray array];
+    [uCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.20f, 0.22f, 0.80f)];
+    [uCurves addObjectsFromArray:SlugRectCurves(0.78f, 0.20f, 0.22f, 0.80f)];
+    [uCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+
+    NSMutableArray<NSValue *> *gCurves = [NSMutableArray array];
+    [gCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.80f, 1.00f, 0.20f)];
+    [gCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 0.22f, 1.00f)];
+    [gCurves addObjectsFromArray:SlugRectCurves(0.00f, 0.00f, 1.00f, 0.20f)];
+    [gCurves addObjectsFromArray:SlugRectCurves(0.78f, 0.00f, 0.22f, 0.52f)];
+    [gCurves addObjectsFromArray:SlugRectCurves(0.46f, 0.40f, 0.54f, 0.20f)];
+
+    NSDictionary *(^glyphDef)(NSArray<NSValue *> *, NSNumber *) = ^NSDictionary *(NSArray<NSValue *> *curves, NSNumber *advance) {
+        return @{
+            @"curves": curves,
+            @"advance": advance,
+            @"color": SlugFloat4Value(textColor),
+        };
+    };
+
+    return @{
+        @"S": glyphDef(sCurves, @1.20f),
+        @"L": glyphDef(lCurves, @1.20f),
+        @"U": glyphDef(uCurves, @1.20f),
+        @"G": glyphDef(gCurves, @1.20f),
+    };
+}
+
+static void SlugGlyphBounds(NSArray<NSValue *> *curves, SlugFloat2 *outMin, SlugFloat2 *outMax) {
+    SlugFloat2 minPoint = {FLT_MAX, FLT_MAX};
+    SlugFloat2 maxPoint = {-FLT_MAX, -FLT_MAX};
+
+    for (NSValue *curveValue in curves) {
+        SlugCurve curve = SlugCurveFromValue(curveValue);
+        SlugFloat2 points[3] = {curve.p1, curve.p2, curve.p3};
+        for (NSUInteger i = 0; i < 3; ++i) {
+            minPoint.x = fminf(minPoint.x, points[i].x);
+            minPoint.y = fminf(minPoint.y, points[i].y);
+            maxPoint.x = fmaxf(maxPoint.x, points[i].x);
+            maxPoint.y = fmaxf(maxPoint.y, points[i].y);
+        }
+    }
+
+    if (!SlugIsFiniteFloat2(minPoint) || !SlugIsFiniteFloat2(maxPoint)) {
+        minPoint = (SlugFloat2){0.0f, 0.0f};
+        maxPoint = (SlugFloat2){1.0f, 1.0f};
+    }
+
+    *outMin = minPoint;
+    *outMax = maxPoint;
+}
+
+static SlugPackedScene *SlugBuildScene(NSString *text) {
+    NSDictionary<NSString *, NSDictionary *> *glyphDefinitions = SlugMakeGlyphDefinitions();
+
+    NSMutableArray<NSString *> *characters = [NSMutableArray array];
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
+                             options:NSStringEnumerationByComposedCharacterSequences
+                          usingBlock:^(NSString * _Nullable substring, NSRange __unused substringRange, NSRange __unused enclosingRange, BOOL * __unused stop) {
+        if (substring != nil && glyphDefinitions[substring] != nil) {
+            [characters addObject:substring];
+        }
+    }];
+
+    SlugPackedScene *scene = [SlugPackedScene new];
+    if (characters.count == 0) {
+        scene.verticesData = [NSMutableData data];
+        scene.curveTextureWidth = 1;
+        scene.curveTextureHeight = 1;
+        scene.curveTexelsData = [NSMutableData dataWithLength:sizeof(vector_float4)];
+        scene.bandTextureWidth = 4096;
+        scene.bandTextureHeight = 1;
+        scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(vector_uint2)];
+        scene.boundsMin = (vector_float2){0.0f, 0.0f};
+        scene.boundsMax = (vector_float2){1.0f, 1.0f};
+        scene.glyphCount = 0;
+        return scene;
+    }
+
+    NSMutableOrderedSet<NSString *> *uniqueCharacters = [NSMutableOrderedSet orderedSetWithArray:characters];
+
+    NSUInteger totalCurveTexels = 0;
+    for (NSString *character in uniqueCharacters) {
+        NSDictionary *definition = glyphDefinitions[character];
+        NSArray *curves = definition[@"curves"];
+        totalCurveTexels += curves.count * 2;
+    }
+
+    scene.curveTextureWidth = MIN(4096, MAX(64, totalCurveTexels));
+    scene.curveTextureHeight = MAX(1, (totalCurveTexels + scene.curveTextureWidth - 1) / scene.curveTextureWidth);
+    scene.curveTexelsData = [NSMutableData dataWithLength:scene.curveTextureWidth * scene.curveTextureHeight * sizeof(vector_float4)];
+    vector_float4 *curveTexels = (vector_float4 *)scene.curveTexelsData.mutableBytes;
+
+    scene.bandTextureWidth = 4096;
+    NSMutableArray<NSValue *> *bandEntries = [NSMutableArray array];
+
+    NSMutableDictionary<NSString *, NSDictionary *> *glyphMap = [NSMutableDictionary dictionary];
+    NSUInteger curveWriteIndex = 0;
+
+    for (NSString *character in uniqueCharacters) {
+        NSDictionary *definition = glyphDefinitions[character];
+        NSArray<NSValue *> *curves = definition[@"curves"];
+
+        SlugFloat2 boundsMin;
+        SlugFloat2 boundsMax;
+        SlugGlyphBounds(curves, &boundsMin, &boundsMax);
+
+        NSMutableArray<NSValue *> *curveLocations = [NSMutableArray arrayWithCapacity:curves.count];
+        for (NSValue *curveValue in curves) {
+            SlugCurve curve = SlugCurveFromValue(curveValue);
+
+            SlugUInt2 curveLoc = SlugLinearToTexelCoord(curveWriteIndex, scene.curveTextureWidth);
+            [curveLocations addObject:SlugUInt2Value(curveLoc)];
+
+            curveTexels[curveWriteIndex] = (vector_float4){curve.p1.x, curve.p1.y, curve.p2.x, curve.p2.y};
+            curveTexels[curveWriteIndex + 1] = (vector_float4){curve.p3.x, curve.p3.y, 0.0f, 0.0f};
+            curveWriteIndex += 2;
+        }
+
+        NSUInteger glyphStartIndex = bandEntries.count;
+        SlugUInt2 glyphStartCoord = SlugLinearToTexelCoord(glyphStartIndex, scene.bandTextureWidth);
+
+        uint32_t curveCount = (uint32_t)curveLocations.count;
+        uint32_t horizontalListOffset = 2;
+        uint32_t verticalListOffset = horizontalListOffset + curveCount;
+
+        [bandEntries addObject:SlugUInt2Value((SlugUInt2){curveCount, horizontalListOffset})];
+        [bandEntries addObject:SlugUInt2Value((SlugUInt2){curveCount, verticalListOffset})];
+
+        NSMutableArray<NSNumber *> *horizontalOrder = [NSMutableArray arrayWithCapacity:curves.count];
+        for (NSUInteger i = 0; i < curves.count; ++i) {
+            [horizontalOrder addObject:@(i)];
+        }
+        [horizontalOrder sortUsingComparator:^NSComparisonResult(NSNumber *lhs, NSNumber *rhs) {
+            SlugCurve l = SlugCurveFromValue(curves[(NSUInteger)lhs.unsignedIntegerValue]);
+            SlugCurve r = SlugCurveFromValue(curves[(NSUInteger)rhs.unsignedIntegerValue]);
+            float lmax = fmaxf(fmaxf(l.p1.x, l.p2.x), l.p3.x);
+            float rmax = fmaxf(fmaxf(r.p1.x, r.p2.x), r.p3.x);
+            if (lmax > rmax) return NSOrderedAscending;
+            if (lmax < rmax) return NSOrderedDescending;
+            return NSOrderedSame;
+        }];
+        for (NSNumber *indexNumber in horizontalOrder) {
+            NSUInteger index = indexNumber.unsignedIntegerValue;
+            [bandEntries addObject:curveLocations[index]];
+        }
+
+        NSMutableArray<NSNumber *> *verticalOrder = [NSMutableArray arrayWithCapacity:curves.count];
+        for (NSUInteger i = 0; i < curves.count; ++i) {
+            [verticalOrder addObject:@(i)];
+        }
+        [verticalOrder sortUsingComparator:^NSComparisonResult(NSNumber *lhs, NSNumber *rhs) {
+            SlugCurve l = SlugCurveFromValue(curves[(NSUInteger)lhs.unsignedIntegerValue]);
+            SlugCurve r = SlugCurveFromValue(curves[(NSUInteger)rhs.unsignedIntegerValue]);
+            float lmax = fmaxf(fmaxf(l.p1.y, l.p2.y), l.p3.y);
+            float rmax = fmaxf(fmaxf(r.p1.y, r.p2.y), r.p3.y);
+            if (lmax > rmax) return NSOrderedAscending;
+            if (lmax < rmax) return NSOrderedDescending;
+            return NSOrderedSame;
+        }];
+        for (NSNumber *indexNumber in verticalOrder) {
+            NSUInteger index = indexNumber.unsignedIntegerValue;
+            [bandEntries addObject:curveLocations[index]];
+        }
+
+        glyphMap[character] = @{
+            @"texLocationBits": @(SlugPackGlyphLocation(glyphStartCoord.x, glyphStartCoord.y)),
+            @"texBandBits": @(SlugPackBandInfo(0, 0, NO)),
+            @"bandTransform": SlugFloat4Value((SlugFloat4){0.0f, 0.0f, 0.0f, 0.0f}),
+            @"boundsMin": SlugFloat2Value(boundsMin),
+            @"boundsMax": SlugFloat2Value(boundsMax),
+            @"advance": definition[@"advance"],
+            @"color": definition[@"color"],
+        };
+    }
+
+    scene.bandTextureHeight = MAX(1, (bandEntries.count + scene.bandTextureWidth - 1) / scene.bandTextureWidth);
+    scene.bandTexelsData = [NSMutableData dataWithLength:scene.bandTextureWidth * scene.bandTextureHeight * sizeof(vector_uint2)];
+    vector_uint2 *bandTexels = (vector_uint2 *)scene.bandTexelsData.mutableBytes;
+    for (NSUInteger i = 0; i < bandEntries.count; ++i) {
+        SlugUInt2 value = SlugUInt2FromValue(bandEntries[i]);
+        bandTexels[i] = (vector_uint2){value.x, value.y};
+    }
+
+    scene.verticesData = [NSMutableData data];
+    float penX = 0.0f;
+    SlugFloat2 boundsMin = {FLT_MAX, FLT_MAX};
+    SlugFloat2 boundsMax = {-FLT_MAX, -FLT_MAX};
+
+    for (NSString *character in characters) {
+        NSDictionary *glyph = glyphMap[character];
+        if (glyph == nil) {
+            continue;
+        }
+
+        SlugFloat2 localMin = SlugFloat2FromValue(glyph[@"boundsMin"]);
+        SlugFloat2 localMax = SlugFloat2FromValue(glyph[@"boundsMax"]);
+
+        SlugFloat2 glyphMin = {penX + localMin.x, localMin.y};
+        SlugFloat2 glyphMax = {penX + localMax.x, localMax.y};
+
+        boundsMin.x = fminf(boundsMin.x, glyphMin.x);
+        boundsMin.y = fminf(boundsMin.y, glyphMin.y);
+        boundsMax.x = fmaxf(boundsMax.x, glyphMax.x);
+        boundsMax.y = fmaxf(boundsMax.y, glyphMax.y);
+
+        uint32_t texLocationBits = (uint32_t)[glyph[@"texLocationBits"] unsignedIntValue];
+        uint32_t texBandBits = (uint32_t)[glyph[@"texBandBits"] unsignedIntValue];
+        SlugFloat4 bandTransform = SlugFloat4FromValue(glyph[@"bandTransform"]);
+        SlugFloat4 color = SlugFloat4FromValue(glyph[@"color"]);
+
+        float texZ = SlugPackUIntAsFloat(texLocationBits);
+        float texW = SlugPackUIntAsFloat(texBandBits);
+        vector_float4 jac = (vector_float4){1.0f, 0.0f, 0.0f, 1.0f};
+
+        SlugVertex vertices[4];
+        vertices[0] = (SlugVertex){
+            .pos = (vector_float4){glyphMin.x, glyphMin.y, -1.0f, -1.0f},
+            .tex = (vector_float4){localMin.x, localMin.y, texZ, texW},
+            .jac = jac,
+            .bnd = SlugFloat4ToVector(bandTransform),
+            .col = SlugFloat4ToVector(color),
+        };
+        vertices[1] = (SlugVertex){
+            .pos = (vector_float4){glyphMax.x, glyphMin.y, 1.0f, -1.0f},
+            .tex = (vector_float4){localMax.x, localMin.y, texZ, texW},
+            .jac = jac,
+            .bnd = SlugFloat4ToVector(bandTransform),
+            .col = SlugFloat4ToVector(color),
+        };
+        vertices[2] = (SlugVertex){
+            .pos = (vector_float4){glyphMin.x, glyphMax.y, -1.0f, 1.0f},
+            .tex = (vector_float4){localMin.x, localMax.y, texZ, texW},
+            .jac = jac,
+            .bnd = SlugFloat4ToVector(bandTransform),
+            .col = SlugFloat4ToVector(color),
+        };
+        vertices[3] = (SlugVertex){
+            .pos = (vector_float4){glyphMax.x, glyphMax.y, 1.0f, 1.0f},
+            .tex = (vector_float4){localMax.x, localMax.y, texZ, texW},
+            .jac = jac,
+            .bnd = SlugFloat4ToVector(bandTransform),
+            .col = SlugFloat4ToVector(color),
+        };
+
+        [scene.verticesData appendBytes:vertices length:sizeof(vertices)];
+        penX += [glyph[@"advance"] floatValue];
+    }
+
+    if (!SlugIsFiniteFloat2(boundsMin) || !SlugIsFiniteFloat2(boundsMax)) {
+        boundsMin = (SlugFloat2){0.0f, 0.0f};
+        boundsMax = (SlugFloat2){1.0f, 1.0f};
+    }
+
+    scene.glyphCount = scene.verticesData.length / sizeof(SlugVertex) / 4;
+    scene.boundsMin = SlugFloat2ToVector(boundsMin);
+    scene.boundsMax = SlugFloat2ToVector(boundsMax);
+
+    return scene;
+}
+
+static MTLVertexDescriptor *SlugMakeVertexDescriptor(void) {
+    MTLVertexDescriptor *vertexDescriptor = [[MTLVertexDescriptor alloc] init];
+    vertexDescriptor.attributes[0].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[0].offset = 0;
+    vertexDescriptor.attributes[0].bufferIndex = 1;
+
+    vertexDescriptor.attributes[1].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[1].offset = sizeof(vector_float4);
+    vertexDescriptor.attributes[1].bufferIndex = 1;
+
+    vertexDescriptor.attributes[2].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[2].offset = sizeof(vector_float4) * 2;
+    vertexDescriptor.attributes[2].bufferIndex = 1;
+
+    vertexDescriptor.attributes[3].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[3].offset = sizeof(vector_float4) * 3;
+    vertexDescriptor.attributes[3].bufferIndex = 1;
+
+    vertexDescriptor.attributes[4].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[4].offset = sizeof(vector_float4) * 4;
+    vertexDescriptor.attributes[4].bufferIndex = 1;
+
+    vertexDescriptor.layouts[1].stride = sizeof(SlugVertex);
+    return vertexDescriptor;
+}
+
+static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> vertexFunction,
+                                                               id<MTLFunction> fragmentFunction,
+                                                               MTLPixelFormat colorPixelFormat) {
+    MTLRenderPipelineDescriptor *descriptor = [[MTLRenderPipelineDescriptor alloc] init];
+    descriptor.label = @"SlugTextPipeline";
+    descriptor.vertexFunction = vertexFunction;
+    descriptor.fragmentFunction = fragmentFunction;
+    descriptor.vertexDescriptor = SlugMakeVertexDescriptor();
+    descriptor.colorAttachments[0].pixelFormat = colorPixelFormat;
+
+    MTLRenderPipelineColorAttachmentDescriptor *colorAttachment = descriptor.colorAttachments[0];
+    colorAttachment.blendingEnabled = YES;
+    colorAttachment.rgbBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.alphaBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.sourceRGBBlendFactor = MTLBlendFactorOne;
+    colorAttachment.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    colorAttachment.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    colorAttachment.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+
+    return descriptor;
+}
+
+#pragma mark - Validation
+
+@implementation SlugRendererValidation
+
++ (id<MTLLibrary>)makeDefaultLibraryForDevice:(id<MTLDevice>)device
+                                        error:(NSError * _Nullable __autoreleasing *)error {
+    id<MTLLibrary> library = [device newDefaultLibrary];
+    if (library != nil) {
+        return library;
+    }
+
+    NSArray<NSBundle *> *bundles = [NSBundle.allBundles arrayByAddingObjectsFromArray:NSBundle.allFrameworks];
+    for (NSBundle *bundle in bundles) {
+        NSError *bundleError = nil;
+        id<MTLLibrary> bundleLibrary = [device newDefaultLibraryWithBundle:bundle error:&bundleError];
+        if (bundleLibrary != nil) {
+            return bundleLibrary;
+        }
+
+        NSURL *metallibURL = [bundle URLForResource:@"default" withExtension:@"metallib"];
+        if (metallibURL != nil) {
+            NSError *libraryError = nil;
+            id<MTLLibrary> fileLibrary = [device newLibraryWithURL:metallibURL error:&libraryError];
+            if (fileLibrary != nil) {
+                return fileLibrary;
+            }
+        }
+    }
+
+    if (error != nil) {
+        *error = [NSError errorWithDomain:SlugRendererErrorDomain
+                                     code:1
+                                 userInfo:@{NSLocalizedDescriptionKey: @"Failed to find the compiled Metal shader library."}];
+    }
+    return nil;
+}
+
++ (BOOL)makeSpecializedFunctionsInLibrary:(id<MTLLibrary>)library
+                                  evenOdd:(BOOL)evenOdd
+                                   weight:(BOOL)weight
+                           vertexFunction:(id<MTLFunction> _Nullable __autoreleasing *)vertexFunction
+                         fragmentFunction:(id<MTLFunction> _Nullable __autoreleasing *)fragmentFunction
+                                    error:(NSError * _Nullable __autoreleasing *)error {
+    MTLFunctionConstantValues *constants = [[MTLFunctionConstantValues alloc] init];
+    BOOL evenOddValue = evenOdd;
+    BOOL weightValue = weight;
+    [constants setConstantValue:&evenOddValue type:MTLDataTypeBool atIndex:SlugFunctionConstantEvenOdd];
+    [constants setConstantValue:&weightValue type:MTLDataTypeBool atIndex:SlugFunctionConstantWeight];
+
+    NSError *vertexError = nil;
+    id<MTLFunction> vertex = [library newFunctionWithName:@"slugVertexMain"
+                                            constantValues:constants
+                                                     error:&vertexError];
+    if (vertex == nil) {
+        if (error != nil) {
+            *error = vertexError;
+        }
+        return NO;
+    }
+
+    NSError *fragmentError = nil;
+    id<MTLFunction> fragment = [library newFunctionWithName:@"slugFragmentMain"
+                                              constantValues:constants
+                                                       error:&fragmentError];
+    if (fragment == nil) {
+        if (error != nil) {
+            *error = fragmentError;
+        }
+        return NO;
+    }
+
+    if (vertexFunction != nil) {
+        *vertexFunction = vertex;
+    }
+    if (fragmentFunction != nil) {
+        *fragmentFunction = fragment;
+    }
+
+    return YES;
+}
+
++ (id<MTLRenderPipelineState>)makePipelineStateWithDevice:(id<MTLDevice>)device
+                                                   library:(id<MTLLibrary>)library
+                                          colorPixelFormat:(MTLPixelFormat)colorPixelFormat
+                                                     error:(NSError * _Nullable __autoreleasing *)error {
+    id<MTLFunction> vertexFunction = nil;
+    id<MTLFunction> fragmentFunction = nil;
+    BOOL ok = [self makeSpecializedFunctionsInLibrary:library
+                                              evenOdd:NO
+                                               weight:NO
+                                       vertexFunction:&vertexFunction
+                                     fragmentFunction:&fragmentFunction
+                                                error:error];
+    if (!ok) {
+        return nil;
+    }
+
+    MTLRenderPipelineDescriptor *descriptor = SlugMakePipelineDescriptor(vertexFunction, fragmentFunction, colorPixelFormat);
+    return [device newRenderPipelineStateWithDescriptor:descriptor error:error];
+}
+
++ (SlugSceneSummary *)sceneSummaryForText:(NSString *)text {
+    SlugPackedScene *scene = SlugBuildScene(text);
+    return [[SlugSceneSummary alloc] initWithGlyphCount:(NSInteger)scene.glyphCount
+                                            vertexCount:(NSInteger)(scene.verticesData.length / sizeof(SlugVertex))
+                                      curveTextureWidth:(NSInteger)scene.curveTextureWidth
+                                     curveTextureHeight:(NSInteger)scene.curveTextureHeight
+                                       bandTextureWidth:(NSInteger)scene.bandTextureWidth
+                                      bandTextureHeight:(NSInteger)scene.bandTextureHeight
+                                              boundsMin:scene.boundsMin
+                                              boundsMax:scene.boundsMax];
+}
+
++ (BOOL)validateSpecializedShadersForDevice:(id<MTLDevice>)device {
+    NSError *libraryError = nil;
+    id<MTLLibrary> library = [self makeDefaultLibraryForDevice:device error:&libraryError];
+    if (library == nil) {
+        return NO;
+    }
+
+    NSError *functionError = nil;
+    return [self makeSpecializedFunctionsInLibrary:library
+                                           evenOdd:NO
+                                            weight:NO
+                                    vertexFunction:nil
+                                  fragmentFunction:nil
+                                             error:&functionError];
+}
+
++ (BOOL)validatePipelineForDevice:(id<MTLDevice>)device colorPixelFormat:(MTLPixelFormat)colorPixelFormat {
+    NSError *libraryError = nil;
+    id<MTLLibrary> library = [self makeDefaultLibraryForDevice:device error:&libraryError];
+    if (library == nil) {
+        return NO;
+    }
+
+    NSError *pipelineError = nil;
+    id<MTLRenderPipelineState> pipeline = [self makePipelineStateWithDevice:device
+                                                                     library:library
+                                                            colorPixelFormat:colorPixelFormat
+                                                                       error:&pipelineError];
+    return (pipeline != nil);
+}
+
+@end
+
+#pragma mark - Renderer
+
+@interface SlugTextRendererObjC ()
+@property (nonatomic, strong) id<MTLCommandQueue> queue;
+@property (nonatomic, strong) id<MTLRenderPipelineState> pipelineState;
+@property (nonatomic, strong) id<MTLBuffer> vertexBuffer;
+@property (nonatomic, strong) id<MTLBuffer> paramsBuffer;
+@property (nonatomic, strong) id<MTLTexture> curveTexture;
+@property (nonatomic, strong) id<MTLTexture> bandTexture;
+@property (nonatomic) NSUInteger glyphCount;
+@property (nonatomic) vector_float2 sceneBoundsMin;
+@property (nonatomic) vector_float2 sceneBoundsMax;
+@end
+
+@implementation SlugTextRendererObjC
+
+- (nullable instancetype)initWithMTKView:(MTKView *)mtkView {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+
+    id<MTLDevice> device = mtkView.device;
+    if (device == nil) {
+        return nil;
+    }
+
+    _queue = [device newCommandQueue];
+    if (_queue == nil) {
+        return nil;
+    }
+
+    SlugPackedScene *scene = SlugBuildScene(@"SLUG");
+    _glyphCount = scene.glyphCount;
+    _sceneBoundsMin = scene.boundsMin;
+    _sceneBoundsMax = scene.boundsMax;
+
+    NSError *libraryError = nil;
+    id<MTLLibrary> library = [SlugRendererValidation makeDefaultLibraryForDevice:device error:&libraryError];
+    if (library == nil) {
+        return nil;
+    }
+
+    NSError *pipelineError = nil;
+    _pipelineState = [SlugRendererValidation makePipelineStateWithDevice:device
+                                                                  library:library
+                                                         colorPixelFormat:mtkView.colorPixelFormat
+                                                                    error:&pipelineError];
+    if (_pipelineState == nil) {
+        return nil;
+    }
+
+    _vertexBuffer = [device newBufferWithBytes:scene.verticesData.bytes
+                                        length:scene.verticesData.length
+                                       options:MTLResourceStorageModeShared];
+    if (_vertexBuffer == nil) {
+        return nil;
+    }
+
+    _paramsBuffer = [device newBufferWithLength:sizeof(SlugParamsGPU)
+                                        options:MTLResourceStorageModeShared];
+    if (_paramsBuffer == nil) {
+        return nil;
+    }
+
+    _curveTexture = [self makeCurveTextureWithDevice:device scene:scene];
+    _bandTexture = [self makeBandTextureWithDevice:device scene:scene];
+    if (_curveTexture == nil || _bandTexture == nil) {
+        return nil;
+    }
+
+    [self updateParamsWithViewport:mtkView.drawableSize];
+    return self;
+}
+
+- (id<MTLTexture>)makeCurveTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                           width:scene.curveTextureWidth
+                                                                                          height:scene.curveTextureHeight
+                                                                                       mipmapped:NO];
+    descriptor.usage = MTLTextureUsageShaderRead;
+
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    if (texture == nil) {
+        return nil;
+    }
+
+    MTLRegion region = MTLRegionMake2D(0, 0, scene.curveTextureWidth, scene.curveTextureHeight);
+    [texture replaceRegion:region
+               mipmapLevel:0
+                 withBytes:scene.curveTexelsData.bytes
+               bytesPerRow:scene.curveTextureWidth * sizeof(vector_float4)];
+    return texture;
+}
+
+- (id<MTLTexture>)makeBandTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Uint
+                                                                                           width:scene.bandTextureWidth
+                                                                                          height:scene.bandTextureHeight
+                                                                                       mipmapped:NO];
+    descriptor.usage = MTLTextureUsageShaderRead;
+
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    if (texture == nil) {
+        return nil;
+    }
+
+    MTLRegion region = MTLRegionMake2D(0, 0, scene.bandTextureWidth, scene.bandTextureHeight);
+    [texture replaceRegion:region
+               mipmapLevel:0
+                 withBytes:scene.bandTexelsData.bytes
+               bytesPerRow:scene.bandTextureWidth * sizeof(vector_uint2)];
+    return texture;
+}
+
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
+    [self updateParamsWithViewport:size];
+}
+
+- (void)drawInMTKView:(MTKView *)view {
+    if (self.glyphCount == 0) {
+        return;
+    }
+
+    MTLRenderPassDescriptor *pass = view.currentRenderPassDescriptor;
+    id<CAMetalDrawable> drawable = view.currentDrawable;
+    id<MTLCommandBuffer> commandBuffer = [self.queue commandBuffer];
+    if (pass == nil || drawable == nil || commandBuffer == nil) {
+        return;
+    }
+
+    id<MTLRenderCommandEncoder> encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+    if (encoder == nil) {
+        return;
+    }
+
+    [self updateParamsWithViewport:view.drawableSize];
+
+    [encoder setRenderPipelineState:self.pipelineState];
+    [encoder setVertexBuffer:self.paramsBuffer offset:0 atIndex:SlugBufferIndexParams];
+    [encoder setVertexBuffer:self.vertexBuffer offset:0 atIndex:1];
+    [encoder setFragmentTexture:self.curveTexture atIndex:SlugTextureIndexCurve];
+    [encoder setFragmentTexture:self.bandTexture atIndex:SlugTextureIndexBand];
+
+    for (NSUInteger i = 0; i < self.glyphCount; ++i) {
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    vertexStart:i * 4
+                    vertexCount:4];
+    }
+
+    [encoder endEncoding];
+    [commandBuffer presentDrawable:drawable];
+    [commandBuffer commit];
+}
+
+- (void)updateParamsWithViewport:(CGSize)viewport {
+    float width = fmaxf((float)viewport.width, 1.0f);
+    float height = fmaxf((float)viewport.height, 1.0f);
+
+    vector_float2 content = self.sceneBoundsMax - self.sceneBoundsMin;
+    float safeWidth = fmaxf(content.x, 0.001f);
+    float safeHeight = fmaxf(content.y, 0.001f);
+
+    float margin = 48.0f;
+    float usablePixelWidth = fmaxf(width - margin * 2.0f, 1.0f);
+    float usablePixelHeight = fmaxf(height - margin * 2.0f, 1.0f);
+
+    float pixelsPerEm = fminf(usablePixelWidth / safeWidth, usablePixelHeight / safeHeight);
+    float sx = (2.0f * pixelsPerEm) / width;
+    float sy = (2.0f * pixelsPerEm) / height;
+
+    vector_float2 center = (self.sceneBoundsMin + self.sceneBoundsMax) * 0.5f;
+
+    SlugParamsGPU params;
+    params.slug_matrix[0] = (vector_float4){sx, 0.0f, 0.0f, -center.x * sx};
+    params.slug_matrix[1] = (vector_float4){0.0f, sy, 0.0f, -center.y * sy};
+    params.slug_matrix[2] = (vector_float4){0.0f, 0.0f, 1.0f, 0.0f};
+    params.slug_matrix[3] = (vector_float4){0.0f, 0.0f, 0.0f, 1.0f};
+    params.slug_viewport = (vector_float4){width, height, 0.0f, 0.0f};
+
+    memcpy(self.paramsBuffer.contents, &params, sizeof(params));
+}
+
+@end
+
+#pragma mark - View
+
+@implementation SlugMetalRenderView
+
+- (instancetype)initWithFrame:(CGRect)frameRect {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    self = [super initWithFrame:frameRect device:device];
+    if (self) {
+        [self slug_commonInit];
+    }
+    return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self) {
+        self.device = MTLCreateSystemDefaultDevice();
+        [self slug_commonInit];
+    }
+    return self;
+}
+
+- (void)slug_commonInit {
+    self.clearColor = MTLClearColorMake(0.08, 0.09, 0.11, 1.0);
+    self.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
+    self.framebufferOnly = NO;
+    self.preferredFramesPerSecond = 60;
+    self.enableSetNeedsDisplay = NO;
+    self.paused = NO;
+
+    self.renderer = [[SlugTextRendererObjC alloc] initWithMTKView:self];
+    self.rendererReady = (self.renderer != nil);
+    self.delegate = self.renderer;
+}
+
+@end

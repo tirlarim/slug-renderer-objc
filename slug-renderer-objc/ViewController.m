@@ -6,21 +6,23 @@
 //
 
 #import "ViewController.h"
+#import "SlugMetalRenderView.h"
 
 @implementation ViewController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    // Do any additional setup after loading the view.
+    SlugMetalRenderView *renderView = [[SlugMetalRenderView alloc] initWithFrame:self.view.bounds];
+    renderView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:renderView];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [renderView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [renderView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [renderView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [renderView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
 }
-
-
-- (void)setRepresentedObject:(id)representedObject {
-    [super setRepresentedObject:representedObject];
-
-    // Update the view, if already loaded.
-}
-
 
 @end

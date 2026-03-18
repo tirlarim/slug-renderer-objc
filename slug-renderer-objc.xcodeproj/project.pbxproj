@@ -6,8 +6,19 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		A86DB1012F6B53AA003DBD74 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A86DB0102F6B505F003DBD74 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A86DB0172F6B505F003DBD74;
+			remoteInfo = "slug-renderer-objc";
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		A86DB0182F6B505F003DBD74 /* slug-renderer-objc.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "slug-renderer-objc.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A86DB1022F6B53AA003DBD74 /* slug-renderer-objcTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "slug-renderer-objcTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -16,10 +27,22 @@
 			path = "slug-renderer-objc";
 			sourceTree = "<group>";
 		};
+		A86DB1032F6B53AA003DBD74 /* slug-renderer-objcTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "slug-renderer-objcTests";
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A86DB0152F6B505F003DBD74 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A86DB1042F6B53AA003DBD74 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -33,6 +56,7 @@
 			isa = PBXGroup;
 			children = (
 				A86DB01A2F6B505F003DBD74 /* slug-renderer-objc */,
+				A86DB1032F6B53AA003DBD74 /* slug-renderer-objcTests */,
 				A86DB0192F6B505F003DBD74 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -41,6 +65,7 @@
 			isa = PBXGroup;
 			children = (
 				A86DB0182F6B505F003DBD74 /* slug-renderer-objc.app */,
+				A86DB1022F6B53AA003DBD74 /* slug-renderer-objcTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -70,6 +95,29 @@
 			productReference = A86DB0182F6B505F003DBD74 /* slug-renderer-objc.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A86DB1052F6B53AA003DBD74 /* slug-renderer-objcTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A86DB10B2F6B53AA003DBD74 /* Build configuration list for PBXNativeTarget "slug-renderer-objcTests" */;
+			buildPhases = (
+				A86DB1072F6B53AA003DBD74 /* Sources */,
+				A86DB1042F6B53AA003DBD74 /* Frameworks */,
+				A86DB1062F6B53AA003DBD74 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A86DB1082F6B53AA003DBD74 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A86DB1032F6B53AA003DBD74 /* slug-renderer-objcTests */,
+			);
+			name = "slug-renderer-objcTests";
+			packageProductDependencies = (
+			);
+			productName = "slug-renderer-objcTests";
+			productReference = A86DB1022F6B53AA003DBD74 /* slug-renderer-objcTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -81,6 +129,10 @@
 				TargetAttributes = {
 					A86DB0172F6B505F003DBD74 = {
 						CreatedOnToolsVersion = 26.3;
+					};
+					A86DB1052F6B53AA003DBD74 = {
+						CreatedOnToolsVersion = 26.3;
+						TestTargetID = A86DB0172F6B505F003DBD74;
 					};
 				};
 			};
@@ -99,12 +151,20 @@
 			projectRoot = "";
 			targets = (
 				A86DB0172F6B505F003DBD74 /* slug-renderer-objc */,
+				A86DB1052F6B53AA003DBD74 /* slug-renderer-objcTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A86DB0162F6B505F003DBD74 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A86DB1062F6B53AA003DBD74 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -121,7 +181,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A86DB1072F6B53AA003DBD74 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A86DB1082F6B53AA003DBD74 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A86DB0172F6B505F003DBD74 /* slug-renderer-objc */;
+			targetProxy = A86DB1012F6B53AA003DBD74 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A86DB0282F6B505F003DBD74 /* Debug */ = {
@@ -299,6 +374,40 @@
 			};
 			name = Release;
 		};
+		A86DB1092F6B53AA003DBD74 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4HUQG76MS8;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.2;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.tirlarim.slug-renderer-objcTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/slug-renderer-objc.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/slug-renderer-objc";
+			};
+			name = Debug;
+		};
+		A86DB10A2F6B53AA003DBD74 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4HUQG76MS8;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.2;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.tirlarim.slug-renderer-objcTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/slug-renderer-objc.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/slug-renderer-objc";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -316,6 +425,15 @@
 			buildConfigurations = (
 				A86DB02B2F6B505F003DBD74 /* Debug */,
 				A86DB02C2F6B505F003DBD74 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A86DB10B2F6B53AA003DBD74 /* Build configuration list for PBXNativeTarget "slug-renderer-objcTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A86DB1092F6B53AA003DBD74 /* Debug */,
+				A86DB10A2F6B53AA003DBD74 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
