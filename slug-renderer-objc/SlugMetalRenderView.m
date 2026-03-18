@@ -4,7 +4,16 @@
 #import <math.h>
 
 static NSString * const SlugRendererErrorDomain = @"com.tirlarim.slug-renderer";
-static NSString * const SlugDefaultText = @"SLUG";
+static NSString * const SlugDefaultText = @"\n\
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. In non urna sapien.\nEtiam semper vehicula purus, quis blandit lorem vehicula nec. In gravida sem sem. \nNullam luctus iaculis ex, at efficitur nunc venenatis quis.\nProin vehicula dui ipsum, in convallis turpis tincidunt vestibulum. Aenean a laoreet leo. \nCras eget ante vitae enim facilisis porttitor at ut nisi. Morbi at maximus ante, a rutrum ex.\nQuisque hendrerit enim quis urna accumsan varius. Aenean dui libero, mollis ac dignissim et, tempor a tortor. \nDonec ut congue nulla, in bibendum dui.\nQuisque est lectus, cursus quis interdum at, condimentum at velit. \nSed nisi nisl, scelerisque non nunc at, venenatis rutrum ante.\n\
+\n\
+Nunc eu dapibus ex. Sed ornare ut nulla non hendrerit. Quisque sagittis at arcu nec viverra.\nVivamus eget porttitor elit. Phasellus commodo tellus erat, sed tempor neque fermentum feugiat.\nSuspendisse pellentesque eros sit amet mauris congue, sed posuere lacus efficitur.\nUt quam augue, accumsan in lacus vitae, sollicitudin ornare lectus. \nPhasellus posuere ligula a arcu lobortis rutrum. Vestibulum vel accumsan massa.\n\
+\n\
+Quisque id mi quis leo mollis facilisis sit amet ac felis. Ut gravida imperdiet nunc non sodales.\nDuis sed sollicitudin mauris, ac ultricies nunc. Nunc tellus dolor, lobortis ac nisi a, imperdiet pretium elit.\nMorbi venenatis velit ac vehicula eleifend. Cras molestie nisl ac odio posuere, vitae ornare quam posuere.\nVestibulum augue massa, consequat eget ante ac, sodales auctor nulla. \nAliquam vehicula eget eros et vestibulum.\n\
+\n\
+Class aptent taciti sociosqu ad litora torquent per conubia nostra, per inceptos himenaeos. \nMorbi mollis mi eget euismod laoreet. Suspendisse ornare fermentum risus eget cursus. Integer id hendrerit massa.\nQuisque in volutpat diam, vel sollicitudin orci. Suspendisse potenti. Aliquam molestie risus vel elit fringilla, eget sagittis ex pulvinar.\n\
+\n\
+Donec mollis est urna, in sollicitudin nunc bibendum eu. Sed ultrices imperdiet urna dapibus imperdiet. \nDuis consectetur eros at tincidunt rutrum. Integer et magna justo. \nSed condimentum congue ligula, id euismod velit placerat ac. \nPellentesque quis turpis eget arcu ultricies elementum quis a leo. Morbi mattis congue lacinia.";
 static NSString * const SlugDefaultFontName = @"Helvetica-Bold";
 
 enum {
@@ -39,12 +48,16 @@ typedef struct {
 } SlugCurve;
 
 typedef struct {
-    vector_float4 pos;
-    vector_float4 tex;
-    vector_float4 jac;
+    vector_float2 corner;
+} SlugQuadVertex;
+
+typedef struct {
+    vector_float4 objectBounds;
+    vector_float4 emBounds;
+    vector_float4 texMeta;
     vector_float4 bnd;
     vector_float4 col;
-} SlugVertex;
+} SlugGlyphInstance;
 
 typedef struct {
     vector_float4 slug_matrix[4];
@@ -341,15 +354,15 @@ static CTFontRef SlugCreateSceneFont(NSString *fontName) {
     return CTFontCreateWithName((__bridge CFStringRef)SlugDefaultFontName, 1.0, NULL);
 }
 
-static NSArray<NSDictionary<NSString *, NSNumber *> *> *SlugShapeGlyphRuns(NSString *text, CTFontRef font) {
-    if (text.length == 0 || font == NULL) {
+static NSArray<NSDictionary<NSString *, NSNumber *> *> *SlugShapeGlyphRunsForLine(NSString *lineText, CTFontRef font) {
+    if (lineText.length == 0 || font == NULL) {
         return @[];
     }
 
     NSDictionary<NSAttributedStringKey, id> *attributes = @{
         (__bridge NSAttributedStringKey)kCTFontAttributeName: (__bridge id)font,
     };
-    NSAttributedString *attributedText = [[NSAttributedString alloc] initWithString:text attributes:attributes];
+    NSAttributedString *attributedText = [[NSAttributedString alloc] initWithString:lineText attributes:attributes];
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attributedText);
     if (line == NULL) {
         return @[];
@@ -389,6 +402,16 @@ static NSArray<NSDictionary<NSString *, NSNumber *> *> *SlugShapeGlyphRuns(NSStr
 
     CFRelease(line);
     return layout;
+}
+
+static NSArray<NSString *> *SlugSplitLines(NSString *text) {
+    if (text.length == 0) {
+        return @[];
+    }
+
+    NSString *normalized = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    normalized = [normalized stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+    return [normalized componentsSeparatedByString:@"\n"];
 }
 
 static SlugPackedScene *SlugMakeEmptyScene(void) {
@@ -432,13 +455,31 @@ static void SlugGlyphBounds(NSArray<NSValue *> *curves, SlugFloat2 *outMin, Slug
 
 static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
     CTFontRef font = SlugCreateSceneFont(fontName);
-    NSArray<NSDictionary<NSString *, NSNumber *> *> *layout = SlugShapeGlyphRuns(text, font);
+    NSArray<NSString *> *lines = SlugSplitLines(text);
+    NSMutableArray<NSDictionary<NSString *, NSNumber *> *> *layout = [NSMutableArray array];
+    for (NSUInteger lineIndex = 0; lineIndex < lines.count; ++lineIndex) {
+        NSArray<NSDictionary<NSString *, NSNumber *> *> *lineLayout = SlugShapeGlyphRunsForLine(lines[lineIndex], font);
+        for (NSDictionary<NSString *, NSNumber *> *entry in lineLayout) {
+            [layout addObject:@{
+                @"glyph": entry[@"glyph"],
+                @"advance": entry[@"advance"],
+                @"line": @((NSInteger)lineIndex),
+            }];
+        }
+    }
+
     if (layout.count == 0) {
         if (font != NULL) {
             CFRelease(font);
         }
         return SlugMakeEmptyScene();
     }
+
+    float ascent = (font != NULL) ? (float)CTFontGetAscent(font) : 0.8f;
+    float descent = (font != NULL) ? (float)CTFontGetDescent(font) : 0.2f;
+    float leading = (font != NULL) ? (float)CTFontGetLeading(font) : 0.0f;
+    float baseLineHeight = fmaxf(ascent + descent, 1.0f);
+    float lineAdvance = baseLineHeight + ((leading > 0.0f) ? leading : baseLineHeight * 0.2f);
 
     SlugFloat4 textColor = {0.97f, 0.98f, 1.0f, 1.0f};
     NSMutableOrderedSet<NSNumber *> *uniqueGlyphs = [[NSMutableOrderedSet alloc] init];
@@ -571,6 +612,8 @@ static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
 
     scene.verticesData = [NSMutableData data];
     float penX = 0.0f;
+    NSInteger currentLine = NSIntegerMin;
+    float lineBaseY = 0.0f;
     SlugFloat2 boundsMin = {FLT_MAX, FLT_MAX};
     SlugFloat2 boundsMax = {-FLT_MAX, -FLT_MAX};
 
@@ -578,6 +621,14 @@ static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         NSNumber *glyphNumber = entry[@"glyph"];
         NSDictionary *glyph = glyphMap[glyphNumber];
         float advance = entry[@"advance"].floatValue;
+        NSInteger lineIndex = entry[@"line"].integerValue;
+
+        if (lineIndex != currentLine) {
+            currentLine = lineIndex;
+            penX = 0.0f;
+            lineBaseY = -(float)lineIndex * lineAdvance;
+        }
+
         if (glyph == nil) {
             penX += advance;
             continue;
@@ -586,8 +637,8 @@ static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         SlugFloat2 localMin = SlugFloat2FromValue(glyph[@"boundsMin"]);
         SlugFloat2 localMax = SlugFloat2FromValue(glyph[@"boundsMax"]);
 
-        SlugFloat2 glyphMin = {penX + localMin.x, localMin.y};
-        SlugFloat2 glyphMax = {penX + localMax.x, localMax.y};
+        SlugFloat2 glyphMin = {penX + localMin.x, lineBaseY + localMin.y};
+        SlugFloat2 glyphMax = {penX + localMax.x, lineBaseY + localMax.y};
 
         boundsMin.x = fminf(boundsMin.x, glyphMin.x);
         boundsMin.y = fminf(boundsMin.y, glyphMin.y);
@@ -601,39 +652,14 @@ static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
 
         float texZ = SlugPackUIntAsFloat(texLocationBits);
         float texW = SlugPackUIntAsFloat(texBandBits);
-        vector_float4 jac = (vector_float4){1.0f, 0.0f, 0.0f, 1.0f};
-
-        SlugVertex vertices[4];
-        vertices[0] = (SlugVertex){
-            .pos = (vector_float4){glyphMin.x, glyphMin.y, -1.0f, -1.0f},
-            .tex = (vector_float4){localMin.x, localMin.y, texZ, texW},
-            .jac = jac,
+        SlugGlyphInstance instance = (SlugGlyphInstance){
+            .objectBounds = (vector_float4){glyphMin.x, glyphMin.y, glyphMax.x, glyphMax.y},
+            .emBounds = (vector_float4){localMin.x, localMin.y, localMax.x, localMax.y},
+            .texMeta = (vector_float4){texZ, texW, 0.0f, 0.0f},
             .bnd = SlugFloat4ToVector(bandTransform),
             .col = SlugFloat4ToVector(color),
         };
-        vertices[1] = (SlugVertex){
-            .pos = (vector_float4){glyphMax.x, glyphMin.y, 1.0f, -1.0f},
-            .tex = (vector_float4){localMax.x, localMin.y, texZ, texW},
-            .jac = jac,
-            .bnd = SlugFloat4ToVector(bandTransform),
-            .col = SlugFloat4ToVector(color),
-        };
-        vertices[2] = (SlugVertex){
-            .pos = (vector_float4){glyphMin.x, glyphMax.y, -1.0f, 1.0f},
-            .tex = (vector_float4){localMin.x, localMax.y, texZ, texW},
-            .jac = jac,
-            .bnd = SlugFloat4ToVector(bandTransform),
-            .col = SlugFloat4ToVector(color),
-        };
-        vertices[3] = (SlugVertex){
-            .pos = (vector_float4){glyphMax.x, glyphMax.y, 1.0f, 1.0f},
-            .tex = (vector_float4){localMax.x, localMax.y, texZ, texW},
-            .jac = jac,
-            .bnd = SlugFloat4ToVector(bandTransform),
-            .col = SlugFloat4ToVector(color),
-        };
-
-        [scene.verticesData appendBytes:vertices length:sizeof(vertices)];
+        [scene.verticesData appendBytes:&instance length:sizeof(instance)];
         penX += advance;
     }
 
@@ -642,7 +668,7 @@ static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         boundsMax = (SlugFloat2){1.0f, 1.0f};
     }
 
-    scene.glyphCount = scene.verticesData.length / sizeof(SlugVertex) / 4;
+    scene.glyphCount = scene.verticesData.length / sizeof(SlugGlyphInstance);
     scene.boundsMin = SlugFloat2ToVector(boundsMin);
     scene.boundsMax = SlugFloat2ToVector(boundsMax);
 
@@ -651,27 +677,37 @@ static SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
 
 static MTLVertexDescriptor *SlugMakeVertexDescriptor(void) {
     MTLVertexDescriptor *vertexDescriptor = [[MTLVertexDescriptor alloc] init];
-    vertexDescriptor.attributes[0].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[0].format = MTLVertexFormatFloat2;
     vertexDescriptor.attributes[0].offset = 0;
     vertexDescriptor.attributes[0].bufferIndex = 1;
 
     vertexDescriptor.attributes[1].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[1].offset = sizeof(vector_float4);
-    vertexDescriptor.attributes[1].bufferIndex = 1;
+    vertexDescriptor.attributes[1].offset = 0;
+    vertexDescriptor.attributes[1].bufferIndex = 2;
 
     vertexDescriptor.attributes[2].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[2].offset = sizeof(vector_float4) * 2;
-    vertexDescriptor.attributes[2].bufferIndex = 1;
+    vertexDescriptor.attributes[2].offset = sizeof(vector_float4);
+    vertexDescriptor.attributes[2].bufferIndex = 2;
 
     vertexDescriptor.attributes[3].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[3].offset = sizeof(vector_float4) * 3;
-    vertexDescriptor.attributes[3].bufferIndex = 1;
+    vertexDescriptor.attributes[3].offset = sizeof(vector_float4) * 2;
+    vertexDescriptor.attributes[3].bufferIndex = 2;
 
     vertexDescriptor.attributes[4].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[4].offset = sizeof(vector_float4) * 4;
-    vertexDescriptor.attributes[4].bufferIndex = 1;
+    vertexDescriptor.attributes[4].offset = sizeof(vector_float4) * 3;
+    vertexDescriptor.attributes[4].bufferIndex = 2;
 
-    vertexDescriptor.layouts[1].stride = sizeof(SlugVertex);
+    vertexDescriptor.attributes[5].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[5].offset = sizeof(vector_float4) * 4;
+    vertexDescriptor.attributes[5].bufferIndex = 2;
+
+    vertexDescriptor.layouts[1].stride = sizeof(SlugQuadVertex);
+    vertexDescriptor.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+    vertexDescriptor.layouts[1].stepRate = 1;
+
+    vertexDescriptor.layouts[2].stride = sizeof(SlugGlyphInstance);
+    vertexDescriptor.layouts[2].stepFunction = MTLVertexStepFunctionPerInstance;
+    vertexDescriptor.layouts[2].stepRate = 1;
     return vertexDescriptor;
 }
 
@@ -748,8 +784,8 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
     NSError *vertexError = nil;
     id<MTLFunction> vertex = [library newFunctionWithName:@"slugVertexMain"
-                                            constantValues:constants
-                                                     error:&vertexError];
+                                           constantValues:constants
+                                                    error:&vertexError];
     if (vertex == nil) {
         if (error != nil) {
             *error = vertexError;
@@ -759,8 +795,8 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
     NSError *fragmentError = nil;
     id<MTLFunction> fragment = [library newFunctionWithName:@"slugFragmentMain"
-                                              constantValues:constants
-                                                       error:&fragmentError];
+                                             constantValues:constants
+                                                      error:&fragmentError];
     if (fragment == nil) {
         if (error != nil) {
             *error = fragmentError;
@@ -779,9 +815,9 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 }
 
 + (id<MTLRenderPipelineState>)makePipelineStateWithDevice:(id<MTLDevice>)device
-                                                   library:(id<MTLLibrary>)library
-                                          colorPixelFormat:(MTLPixelFormat)colorPixelFormat
-                                                     error:(NSError * _Nullable __autoreleasing *)error {
+                                                  library:(id<MTLLibrary>)library
+                                         colorPixelFormat:(MTLPixelFormat)colorPixelFormat
+                                                    error:(NSError * _Nullable __autoreleasing *)error {
     id<MTLFunction> vertexFunction = nil;
     id<MTLFunction> fragmentFunction = nil;
     BOOL ok = [self makeSpecializedFunctionsInLibrary:library
@@ -805,7 +841,7 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 + (SlugSceneSummary *)sceneSummaryForText:(NSString *)text fontName:(NSString *)fontName {
     SlugPackedScene *scene = SlugBuildScene(text, fontName);
     return [[SlugSceneSummary alloc] initWithGlyphCount:(NSInteger)scene.glyphCount
-                                            vertexCount:(NSInteger)(scene.verticesData.length / sizeof(SlugVertex))
+                                            vertexCount:(NSInteger)(scene.glyphCount * 4)
                                       curveTextureWidth:(NSInteger)scene.curveTextureWidth
                                      curveTextureHeight:(NSInteger)scene.curveTextureHeight
                                        bandTextureWidth:(NSInteger)scene.bandTextureWidth
@@ -839,9 +875,9 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
     NSError *pipelineError = nil;
     id<MTLRenderPipelineState> pipeline = [self makePipelineStateWithDevice:device
-                                                                     library:library
-                                                            colorPixelFormat:colorPixelFormat
-                                                                       error:&pipelineError];
+                                                                    library:library
+                                                           colorPixelFormat:colorPixelFormat
+                                                                      error:&pipelineError];
     return (pipeline != nil);
 }
 
@@ -853,6 +889,7 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @property (nonatomic, strong) id<MTLRenderPipelineState> pipelineState;
+@property (nonatomic, strong) id<MTLBuffer> quadVertexBuffer;
 @property (nonatomic, strong) id<MTLBuffer> vertexBuffer;
 @property (nonatomic, strong) id<MTLBuffer> paramsBuffer;
 @property (nonatomic, strong) id<MTLTexture> curveTexture;
@@ -891,9 +928,9 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
     NSError *pipelineError = nil;
     _pipelineState = [SlugRendererValidation makePipelineStateWithDevice:device
-                                                                  library:library
-                                                         colorPixelFormat:mtkView.colorPixelFormat
-                                                                    error:&pipelineError];
+                                                                 library:library
+                                                        colorPixelFormat:mtkView.colorPixelFormat
+                                                                   error:&pipelineError];
     if (_pipelineState == nil) {
         return nil;
     }
@@ -901,6 +938,19 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
     _paramsBuffer = [device newBufferWithLength:sizeof(SlugParamsGPU)
                                         options:MTLResourceStorageModeShared];
     if (_paramsBuffer == nil) {
+        return nil;
+    }
+
+    SlugQuadVertex quadVertices[4] = {
+        {.corner = (vector_float2){-1.0f, -1.0f}},
+        {.corner = (vector_float2){1.0f, -1.0f}},
+        {.corner = (vector_float2){-1.0f, 1.0f}},
+        {.corner = (vector_float2){1.0f, 1.0f}},
+    };
+    _quadVertexBuffer = [device newBufferWithBytes:quadVertices
+                                            length:sizeof(quadVertices)
+                                           options:MTLResourceStorageModeShared];
+    if (_quadVertexBuffer == nil) {
         return nil;
     }
 
@@ -929,7 +979,7 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
                                                 length:scene.verticesData.length
                                                options:MTLResourceStorageModeShared];
     } else {
-        vertexBuffer = [self.device newBufferWithLength:sizeof(SlugVertex)
+        vertexBuffer = [self.device newBufferWithLength:sizeof(SlugGlyphInstance)
                                                 options:MTLResourceStorageModeShared];
     }
     if (vertexBuffer == nil) {
@@ -955,10 +1005,11 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
 - (id<MTLTexture>)makeCurveTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
     MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
-                                                                                           width:scene.curveTextureWidth
-                                                                                          height:scene.curveTextureHeight
-                                                                                       mipmapped:NO];
+                                                                                          width:scene.curveTextureWidth
+                                                                                         height:scene.curveTextureHeight
+                                                                                      mipmapped:NO];
     descriptor.usage = MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeShared;
 
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
     if (texture == nil) {
@@ -975,10 +1026,11 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
 - (id<MTLTexture>)makeBandTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
     MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Uint
-                                                                                           width:scene.bandTextureWidth
-                                                                                          height:scene.bandTextureHeight
-                                                                                       mipmapped:NO];
+                                                                                          width:scene.bandTextureWidth
+                                                                                         height:scene.bandTextureHeight
+                                                                                      mipmapped:NO];
     descriptor.usage = MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeShared;
 
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
     if (texture == nil) {
@@ -1018,15 +1070,15 @@ static MTLRenderPipelineDescriptor *SlugMakePipelineDescriptor(id<MTLFunction> v
 
     [encoder setRenderPipelineState:self.pipelineState];
     [encoder setVertexBuffer:self.paramsBuffer offset:0 atIndex:SlugBufferIndexParams];
-    [encoder setVertexBuffer:self.vertexBuffer offset:0 atIndex:1];
+    [encoder setVertexBuffer:self.quadVertexBuffer offset:0 atIndex:1];
+    [encoder setVertexBuffer:self.vertexBuffer offset:0 atIndex:2];
     [encoder setFragmentTexture:self.curveTexture atIndex:SlugTextureIndexCurve];
     [encoder setFragmentTexture:self.bandTexture atIndex:SlugTextureIndexBand];
 
-    for (NSUInteger i = 0; i < self.glyphCount; ++i) {
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
-                    vertexStart:i * 4
-                    vertexCount:4];
-    }
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                vertexStart:0
+                vertexCount:4
+              instanceCount:self.glyphCount];
 
     [encoder endEncoding];
     [commandBuffer presentDrawable:drawable];

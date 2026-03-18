@@ -9,11 +9,12 @@ typedef struct SlugParams {
 } SlugParams;
 
 enum SlugVertexAttribute {
-    SlugVertexAttributePosition = 0,
-    SlugVertexAttributeTex = 1,
-    SlugVertexAttributeJac = 2,
-    SlugVertexAttributeBand = 3,
-    SlugVertexAttributeColor = 4,
+    SlugVertexAttributeCorner = 0,
+    SlugVertexAttributeObjectBounds = 1,
+    SlugVertexAttributeEmBounds = 2,
+    SlugVertexAttributeTexMeta = 3,
+    SlugVertexAttributeBand = 4,
+    SlugVertexAttributeColor = 5,
 };
 
 enum SlugBufferIndex {

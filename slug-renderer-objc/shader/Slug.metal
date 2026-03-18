@@ -14,18 +14,9 @@ constant int kLogBandTextureWidth = 12;
 constant bool kSlugUseEvenOdd [[function_constant(SlugFunctionConstantEvenOdd)]]; // deffault = false
 constant bool kSlugUseWeight [[function_constant(SlugFunctionConstantWeight)]];   // deffault = false
 
-// The per-vertex input data consists of 5 attributes all having 4 floating-point components:
-//
-// 0 - pos
-// 1 - tex
-// 2 - jac
-// 3 - bnd
-// 4 - col
-//
-// pos.xy = object-space vertex coordinates.
-// pos.zw = object-space normal vector.
-//
-// tex.xy = em-space sample coordinates.
+// Vertex input combines:
+// - one per-vertex corner sign (4 shared quad vertices)
+// - per-instance glyph bounds and packed metadata.
 //
 // tex.z = location of glyph data in band texture (interpreted as integer):
 // | 31                         24 | 23                         16 | 15                          8 | 7                           0 |
@@ -39,14 +30,14 @@ constant bool kSlugUseWeight [[function_constant(SlugFunctionConstantWeight)]]; 
 // | 0   0   0 | E | 0   0   0   0 |           band max y          | 0   0   0   0   0   0   0   0 |           band max x          |
 // +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
 //
-// jac = inverse Jacobian matrix entries (00, 01, 10, 11).
 // bnd = (band scale x, band scale y, band offset x, band offset y).
 // col = vertex color (red, green, blue, alpha).
 
 struct SlugVertexInput {
-    float4 pos [[attribute(SlugVertexAttributePosition)]];
-    float4 tex [[attribute(SlugVertexAttributeTex)]];
-    float4 jac [[attribute(SlugVertexAttributeJac)]];
+    float2 corner [[attribute(SlugVertexAttributeCorner)]];
+    float4 objectBounds [[attribute(SlugVertexAttributeObjectBounds)]];
+    float4 emBounds [[attribute(SlugVertexAttributeEmBounds)]];
+    float4 texMeta [[attribute(SlugVertexAttributeTexMeta)]];
     float4 bnd [[attribute(SlugVertexAttributeBand)]];
     float4 col [[attribute(SlugVertexAttributeColor)]];
 };
@@ -59,14 +50,14 @@ struct SlugVaryings {
     int4 glyph [[flat]];               // (glyph data x/y, band max x, band max y and flags), constant over glyph.
 };
 
-static void SlugUnpack(float4 tex, float4 bnd, thread float4 &vbnd, thread int4 &vgly)
+inline static void SlugUnpack(float4 tex, float4 bnd, thread float4 &vbnd, thread int4 &vgly)
 {
     uint2 g = as_type<uint2>(tex.zw);
     vgly = int4(g.x & 0xFFFFU, g.x >> 16U, g.y & 0xFFFFU, g.y >> 16U);
     vbnd = bnd;
 }
 
-static float2 SlugDilate(float4 pos,
+inline static float2 SlugDilate(float4 pos,
                          float4 tex,
                          float4 jac,
                          float4 m0,
@@ -91,7 +82,7 @@ static float2 SlugDilate(float4 pos,
     return float2(tex.x + dot(d, jac.xy), tex.y + dot(d, jac.zw));
 }
 
-static uint CalcRootCode(float y1, float y2, float y3)
+inline static uint CalcRootCode(float y1, float y2, float y3)
 {
     // Calculate the root eligibility code for a sample-relative quadratic Bezier curve.
     // Extract the signs of the y coordinates of the three control points.
@@ -106,7 +97,7 @@ static uint CalcRootCode(float y1, float y2, float y3)
     return (0x2E74U >> shift) & 0x0101U;
 }
 
-static float2 SolveHorizPoly(float4 p12, float2 p3)
+inline static float2 SolveHorizPoly(float4 p12, float2 p3)
 {
     // Solve for the values of t where the curve crosses y = 0.
     // The quadratic polynomial in t is given by
@@ -137,7 +128,7 @@ static float2 SolveHorizPoly(float4 p12, float2 p3)
                   (a.x * t2 - b.x * 2.0) * t2 + p12.x);
 }
 
-static float2 SolveVertPoly(float4 p12, float2 p3)
+inline static float2 SolveVertPoly(float4 p12, float2 p3)
 {
     // Solve for the values of t where the curve crosses x = 0.
     float2 a = p12.xy - p12.zw * 2.0 + p3;
@@ -158,7 +149,7 @@ static float2 SolveVertPoly(float4 p12, float2 p3)
                   (a.y * t2 - b.y * 2.0) * t2 + p12.y);
 }
 
-static int2 CalcBandLoc(int2 glyphLoc, uint offset)
+inline static int2 CalcBandLoc(int2 glyphLoc, uint offset)
 {
     // If the offset causes the x coordinate to exceed the texture width, then wrap to the next line.
     int2 bandLoc = int2(glyphLoc.x + int(offset), glyphLoc.y);
@@ -307,11 +298,17 @@ vertex SlugVaryings slugVertexMain(SlugVertexInput in [[stage_in]],
 {
     float2 p;
     SlugVaryings out;
+    float2 cornerMix = in.corner * 0.5 + 0.5;
+    float2 objectPos = mix(in.objectBounds.xy, in.objectBounds.zw, cornerMix);
+    float2 emPos = mix(in.emBounds.xy, in.emBounds.zw, cornerMix);
+    float4 pos = float4(objectPos, in.corner);
+    float4 tex = float4(emPos, in.texMeta.xy);
+    float4 jac = float4(1.0, 0.0, 0.0, 1.0);
 
     // Apply dynamic dilation to vertex position. Returns new em-space sample position.
-    out.texcoord = SlugDilate(in.pos,
-                              in.tex,
-                              in.jac,
+    out.texcoord = SlugDilate(pos,
+                              tex,
+                              jac,
                               params.slug_matrix[0],
                               params.slug_matrix[1],
                               params.slug_matrix[3],
@@ -325,7 +322,7 @@ vertex SlugVaryings slugVertexMain(SlugVertexInput in [[stage_in]],
     out.position.w = p.x * params.slug_matrix[3].x + p.y * params.slug_matrix[3].y + params.slug_matrix[3].w;
 
     // Unpack or pass through remaining vertex data.
-    SlugUnpack(in.tex, in.bnd, out.banding, out.glyph);
+    SlugUnpack(tex, in.bnd, out.banding, out.glyph);
     out.color = in.col;
     return out;
 }
@@ -337,4 +334,3 @@ fragment float4 slugFragmentMain(SlugVaryings in [[stage_in]],
     float coverage = SlugRender(curveTexture, bandTexture, in.texcoord, in.banding, in.glyph);
     return in.color * coverage;
 }
-

@@ -27,6 +27,22 @@
     XCTAssertEqual(summary.vertexCount, 12);
 }
 
+- (void)testSceneBuilderSupportsNewlines {
+    SlugSceneSummary *singleLine = [SlugRendererValidation sceneSummaryForText:@"AA"];
+    SlugSceneSummary *multiLine = [SlugRendererValidation sceneSummaryForText:@"A\nA"];
+
+    XCTAssertEqual(singleLine.glyphCount, 2);
+    XCTAssertEqual(multiLine.glyphCount, 2);
+
+    float singleWidth = singleLine.boundsMax.x - singleLine.boundsMin.x;
+    float singleHeight = singleLine.boundsMax.y - singleLine.boundsMin.y;
+    float multiWidth = multiLine.boundsMax.x - multiLine.boundsMin.x;
+    float multiHeight = multiLine.boundsMax.y - multiLine.boundsMin.y;
+
+    XCTAssertGreaterThan(singleWidth, multiWidth);
+    XCTAssertGreaterThan(multiHeight, singleHeight);
+}
+
 - (void)testSpecializedShadersValidate {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     XCTAssertNotNil(device);
