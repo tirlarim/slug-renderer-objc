@@ -5,6 +5,7 @@
 @interface SlugMetalRenderView ()
 @property (nonatomic, strong, nullable) SlugTextRendererObjC *renderer;
 @property (nonatomic, readwrite) BOOL rendererReady;
+@property (nonatomic, copy) NSString *defaultRenderText;
 @end
 
 @implementation SlugMetalRenderView
@@ -35,7 +36,8 @@
     self.enableSetNeedsDisplay = NO;
     self.paused = NO;
 
-    _renderText = [SlugDefaultText copy];
+    _defaultRenderText = [[self slug_loadTextFromDataFile] copy];
+    _renderText = [_defaultRenderText copy];
     _renderFontName = [SlugDefaultFontName copy];
     self.renderer = [[SlugTextRendererObjC alloc] initWithMTKView:self];
     self.rendererReady = (self.renderer != nil) && [self.renderer updateSceneWithText:self.renderText fontName:self.renderFontName];
@@ -43,7 +45,7 @@
 }
 
 - (void)setRenderText:(NSString *)renderText {
-    NSString *resolvedText = (renderText.length > 0) ? renderText : SlugDefaultText;
+    NSString *resolvedText = (renderText.length > 0) ? renderText : self.defaultRenderText;
     if ([_renderText isEqualToString:resolvedText]) {
         return;
     }
@@ -64,6 +66,29 @@
     if (self.renderer != nil) {
         [self.renderer updateSceneWithText:self.renderText fontName:_renderFontName];
     }
+}
+
+- (NSString *)slug_loadTextFromDataFile {
+    NSArray<NSString *> *candidatePaths = @[
+        [[NSBundle mainBundle] pathForResource:@"data" ofType:@"txt"] ?: @"",
+        [[NSBundle mainBundle] pathForResource:@"data" ofType:@"txt" inDirectory:@"resource"] ?: @"",
+    ];
+
+    for (NSString *path in candidatePaths) {
+        if (path.length == 0) {
+            continue;
+        }
+
+        NSError *error = nil;
+        NSString *text = [NSString stringWithContentsOfFile:path
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:&error];
+        if (text.length > 0) {
+            return text;
+        }
+    }
+
+    return SlugDefaultText;
 }
 
 @end
