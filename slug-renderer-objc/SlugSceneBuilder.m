@@ -21,8 +21,8 @@ typedef struct {
 } SlugFloat4;
 
 typedef struct {
-    uint32_t x;
-    uint32_t y;
+    uint32 x;
+    uint32 y;
 } SlugUInt2;
 
 typedef struct {
@@ -31,9 +31,9 @@ typedef struct {
     SlugFloat2 p3;
 } SlugCurve;
 
-static inline float SlugPackUIntAsFloat(uint32_t value) {
+static inline float SlugPackUIntAsFloat(uint32 value) {
     union {
-        uint32_t u;
+        uint32 u;
         float f;
     } bits;
     bits.u = value;
@@ -42,17 +42,17 @@ static inline float SlugPackUIntAsFloat(uint32_t value) {
 
 static inline SlugUInt2 SlugLinearToTexelCoord(NSUInteger index, NSUInteger width) {
     SlugUInt2 result;
-    result.x = (uint32_t)(index % width);
-    result.y = (uint32_t)(index / width);
+    result.x = (uint32)(index % width);
+    result.y = (uint32)(index / width);
     return result;
 }
 
-static inline uint32_t SlugPackGlyphLocation(uint32_t x, uint32_t y) {
+static inline uint32 SlugPackGlyphLocation(uint32 x, uint32 y) {
     return (x & 0xFFFFU) | ((y & 0xFFFFU) << 16U);
 }
 
-static inline uint32_t SlugPackBandInfo(uint32_t maxX, uint32_t maxY, BOOL evenOddFlag) {
-    uint32_t evenOddBits = evenOddFlag ? 0x1000U : 0U;
+static inline uint32 SlugPackBandInfo(uint32 maxX, uint32 maxY, BOOL evenOddFlag) {
+    uint32 evenOddBits = evenOddFlag ? 0x1000U : 0U;
     return (maxX & 0xFFU) | evenOddBits | ((maxY & 0xFFU) << 16U);
 }
 
@@ -304,7 +304,7 @@ static NSArray<NSDictionary<NSString *, NSNumber *> *> *SlugShapeGlyphRunsForLin
 
         for (CFIndex glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex) {
             [layout addObject:@{
-                @"glyph": @((uint32_t)glyphs[glyphIndex]),
+                @"glyph": @((uint32)glyphs[glyphIndex]),
                 @"advance": @((float)advances[glyphIndex].width),
             }];
         }
@@ -462,9 +462,9 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         NSUInteger glyphStartIndex = bandEntries.count;
         SlugUInt2 glyphStartCoord = SlugLinearToTexelCoord(glyphStartIndex, scene.bandTextureWidth);
 
-        uint32_t curveCount = (uint32_t)curveLocations.count;
-        uint32_t horizontalListOffset = 2;
-        uint32_t verticalListOffset = horizontalListOffset + curveCount;
+        uint32 curveCount = (uint32)curveLocations.count;
+        uint32 horizontalListOffset = 2;
+        uint32 verticalListOffset = horizontalListOffset + curveCount;
 
         [bandEntries addObject:SlugUInt2Value((SlugUInt2){curveCount, horizontalListOffset})];
         [bandEntries addObject:SlugUInt2Value((SlugUInt2){curveCount, verticalListOffset})];
@@ -558,8 +558,8 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         boundsMax.x = fmaxf(boundsMax.x, glyphMax.x);
         boundsMax.y = fmaxf(boundsMax.y, glyphMax.y);
 
-        uint32_t texLocationBits = (uint32_t)[glyph[@"texLocationBits"] unsignedIntValue];
-        uint32_t texBandBits = (uint32_t)[glyph[@"texBandBits"] unsignedIntValue];
+        uint32 texLocationBits = (uint32)[glyph[@"texLocationBits"] unsignedIntValue];
+        uint32 texBandBits = (uint32)[glyph[@"texBandBits"] unsignedIntValue];
         SlugFloat4 bandTransform = SlugFloat4FromValue(glyph[@"bandTransform"]);
         SlugFloat4 color = SlugFloat4FromValue(glyph[@"color"]);
 
