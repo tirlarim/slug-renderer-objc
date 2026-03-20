@@ -225,7 +225,7 @@ static void SlugPathElementApplier(void *info, const CGPathElement *element) {
         case kCGPathElementCloseSubpath: {
             if (state->hasCurrentPoint && state->hasContourStart) {
                 SlugFloat2 endPoint = state->contourStart;
-                if (SlugDistance(state->currentPoint, endPoint) > 0.00001f) {
+                if (SlugDistance(state->currentPoint, endPoint) > FLT_EPSILON) {
                     [state->curves addObject:SlugCurveValue(SlugLineCurve(state->currentPoint, endPoint))];
                 }
                 state->currentPoint = endPoint;
