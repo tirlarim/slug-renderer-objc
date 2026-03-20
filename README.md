@@ -68,9 +68,3 @@ macOS Objective-C demo that renders vector text with Metal using the Slug algori
 ```bash
 xcodebuild test -project slug-renderer-objc.xcodeproj -scheme slug-renderer-objc -destination 'platform=macOS'
 ```
-
-## Reading Order
-
-1. Start with this file.
-2. Read [Renderer guide](docs/RENDERER.md) for CPU-side logic.
-3. Read [Shader guide](docs/SHADER.md) for GPU-side logic.
