@@ -1,10 +1,3 @@
-//
-//  ViewController.m
-//  slug-renderer-objc
-//
-//  Created by Stanislav Romanov on 18.03.2026.
-//
-
 #import "ViewController.h"
 #import "SlugMetalRenderView.h"
 
