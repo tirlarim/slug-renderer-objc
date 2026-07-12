@@ -1,6 +1,8 @@
 #import <XCTest/XCTest.h>
 #import <Metal/Metal.h>
 #import "SlugMetalRenderView.h"
+#import "SlugPackedScene.h"
+#import "SlugSceneBuilder.h"
 
 @interface SlugRendererValidationTests : XCTestCase
 @end
@@ -18,6 +20,15 @@
     XCTAssertGreaterThan(summary.bandTextureHeight, 0);
     XCTAssertGreaterThan(summary.boundsMax.x, summary.boundsMin.x);
     XCTAssertGreaterThan(summary.boundsMax.y, summary.boundsMin.y);
+}
+
+- (void)testSceneBuilderUsesCompactTextureStorage {
+    SlugPackedScene *scene = SlugBuildScene(@"SLUG", @"Helvetica-Bold");
+
+    XCTAssertEqual(scene.curveTexelsData.length,
+                   scene.curveTextureWidth * scene.curveTextureHeight * sizeof(simd_half4));
+    XCTAssertEqual(scene.bandTexelsData.length,
+                   scene.bandTextureWidth * scene.bandTextureHeight * sizeof(vector_ushort2));
 }
 
 - (void)testSceneBuilderIncludesAvailableGlyphs {

@@ -122,7 +122,7 @@
 }
 
 - (id<MTLTexture>)makeCurveTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
-    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
                                                                                           width:scene.curveTextureWidth
                                                                                          height:scene.curveTextureHeight
                                                                                       mipmapped:NO];
@@ -138,12 +138,12 @@
     [texture replaceRegion:region
                mipmapLevel:0
                  withBytes:scene.curveTexelsData.bytes
-               bytesPerRow:scene.curveTextureWidth * sizeof(vector_float4)];
+               bytesPerRow:scene.curveTextureWidth * sizeof(simd_half4)];
     return texture;
 }
 
 - (id<MTLTexture>)makeBandTextureWithDevice:(id<MTLDevice>)device scene:(SlugPackedScene *)scene {
-    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Uint
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Uint
                                                                                           width:scene.bandTextureWidth
                                                                                          height:scene.bandTextureHeight
                                                                                       mipmapped:NO];
@@ -159,7 +159,7 @@
     [texture replaceRegion:region
                mipmapLevel:0
                  withBytes:scene.bandTexelsData.bytes
-               bytesPerRow:scene.bandTextureWidth * sizeof(vector_uint2)];
+               bytesPerRow:scene.bandTextureWidth * sizeof(vector_ushort2)];
     return texture;
 }
 

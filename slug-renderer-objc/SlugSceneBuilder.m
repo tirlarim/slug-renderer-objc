@@ -332,10 +332,10 @@ static SlugPackedScene *SlugMakeEmptyScene(void) {
     scene.verticesData = [NSMutableData data];
     scene.curveTextureWidth = 1;
     scene.curveTextureHeight = 1;
-    scene.curveTexelsData = [NSMutableData dataWithLength:sizeof(vector_float4)];
+    scene.curveTexelsData = [NSMutableData dataWithLength:sizeof(simd_half4)];
     scene.bandTextureWidth = 4096;
     scene.bandTextureHeight = 1;
-    scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(vector_uint2)];
+    scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(vector_ushort2)];
     scene.boundsMin = (vector_float2){0.0f, 0.0f};
     scene.boundsMax = (vector_float2){1.0f, 1.0f};
     scene.glyphCount = 0;
@@ -427,8 +427,8 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
 
     scene.curveTextureWidth = MIN(4096, MAX(64, totalCurveTexels));
     scene.curveTextureHeight = MAX(1, (totalCurveTexels + scene.curveTextureWidth - 1) / scene.curveTextureWidth);
-    scene.curveTexelsData = [NSMutableData dataWithLength:scene.curveTextureWidth * scene.curveTextureHeight * sizeof(vector_float4)];
-    vector_float4 *curveTexels = (vector_float4 *)scene.curveTexelsData.mutableBytes;
+    scene.curveTexelsData = [NSMutableData dataWithLength:scene.curveTextureWidth * scene.curveTextureHeight * sizeof(simd_half4)];
+    simd_half4 *curveTexels = (simd_half4 *)scene.curveTexelsData.mutableBytes;
 
     scene.bandTextureWidth = 4096;
     NSMutableArray<NSValue *> *bandEntries = [NSMutableArray array];
@@ -454,8 +454,8 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
             SlugUInt2 curveLoc = SlugLinearToTexelCoord(curveWriteIndex, scene.curveTextureWidth);
             [curveLocations addObject:SlugUInt2Value(curveLoc)];
 
-            curveTexels[curveWriteIndex] = (vector_float4){curve.p1.x, curve.p1.y, curve.p2.x, curve.p2.y};
-            curveTexels[curveWriteIndex + 1] = (vector_float4){curve.p3.x, curve.p3.y, 0.0f, 0.0f};
+            curveTexels[curveWriteIndex] = (simd_half4){curve.p1.x, curve.p1.y, curve.p2.x, curve.p2.y};
+            curveTexels[curveWriteIndex + 1] = (simd_half4){curve.p3.x, curve.p3.y, 0.0f, 0.0f};
             curveWriteIndex += 2;
         }
 
@@ -516,11 +516,11 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
     }
 
     scene.bandTextureHeight = MAX(1, (bandEntries.count + scene.bandTextureWidth - 1) / scene.bandTextureWidth);
-    scene.bandTexelsData = [NSMutableData dataWithLength:scene.bandTextureWidth * scene.bandTextureHeight * sizeof(vector_uint2)];
-    vector_uint2 *bandTexels = (vector_uint2 *)scene.bandTexelsData.mutableBytes;
+    scene.bandTexelsData = [NSMutableData dataWithLength:scene.bandTextureWidth * scene.bandTextureHeight * sizeof(vector_ushort2)];
+    vector_ushort2 *bandTexels = (vector_ushort2 *)scene.bandTexelsData.mutableBytes;
     for (NSUInteger i = 0; i < bandEntries.count; ++i) {
         SlugUInt2 value = SlugUInt2FromValue(bandEntries[i]);
-        bandTexels[i] = (vector_uint2){value.x, value.y};
+        bandTexels[i] = (vector_ushort2){value.x, value.y};
     }
 
     scene.verticesData = [NSMutableData data];

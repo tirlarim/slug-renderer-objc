@@ -13,8 +13,8 @@ This document explains CPU-side rendering code in:
 3. Renderer shapes text using CoreText with `renderFontName`.
 4. Glyph outlines are converted to quadratic curves.
 5. Curves are packed into:
-   - curve texture (`RGBA32Float`)
-   - band/index texture (`RG32Uint`)
+   - curve texture (`RGBA16Float`)
+   - band/index texture (`RG16Uint`)
 6. Per-glyph quads are generated in a vertex buffer.
 7. On each frame, the Metal shader samples those textures and computes coverage.
 
@@ -41,8 +41,8 @@ This document explains CPU-side rendering code in:
    - writes one quad (4 vertices) per shaped glyph
 6. `updateSceneWithText:fontName:` uploads:
    - vertex buffer
-   - `curveTexture` (`RGBA32Float`)
-   - `bandTexture` (`RG32Uint`)
+   - `curveTexture` (`RGBA16Float`)
+   - `bandTexture` (`RG16Uint`)
 7. `drawInMTKView:` runs every frame:
    - updates uniform params (`updateParamsWithViewport`)
    - binds buffers/textures

@@ -115,5 +115,6 @@ For the current sample point:
 
 - Band texture width is fixed at 4096.
 - Curve texture stores two texels per quadratic curve.
+- Curve and band texels use `RGBA16Float` and `RG16Uint`, respectively; Metal widens reads to the shader's `float` and `uint` types.
 - Curve lists are sorted by max coordinate to support early exits.
 - Current renderer packs `band max = 0` and `bandTransform = 0`, so each glyph effectively uses a single horizontal and vertical list (no multi-band subdivision yet).
