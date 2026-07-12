@@ -2,14 +2,14 @@
 
 @implementation SlugSceneSummary
 
-- (instancetype)initWithGlyphCount:(NSInteger)glyphCount
-                       vertexCount:(NSInteger)vertexCount
-                 curveTextureWidth:(NSInteger)curveTextureWidth
-                curveTextureHeight:(NSInteger)curveTextureHeight
-                  bandTextureWidth:(NSInteger)bandTextureWidth
-                 bandTextureHeight:(NSInteger)bandTextureHeight
-                         boundsMin:(vector_float2)boundsMin
-                         boundsMax:(vector_float2)boundsMax {
+- (instancetype)initWithGlyphCount:(NSUInteger)glyphCount
+                       vertexCount:(NSUInteger)vertexCount
+                 curveTextureWidth:(NSUInteger)curveTextureWidth
+                curveTextureHeight:(NSUInteger)curveTextureHeight
+                  bandTextureWidth:(NSUInteger)bandTextureWidth
+                 bandTextureHeight:(NSUInteger)bandTextureHeight
+                         boundsMin:(simd_float2)boundsMin
+                         boundsMax:(simd_float2)boundsMax {
     self = [super init];
     if (self) {
         _glyphCount = glyphCount;

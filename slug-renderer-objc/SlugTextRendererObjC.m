@@ -13,8 +13,8 @@
 @property (nonatomic, strong) id<MTLTexture> curveTexture;
 @property (nonatomic, strong) id<MTLTexture> bandTexture;
 @property (nonatomic) NSUInteger glyphCount;
-@property (nonatomic) vector_float2 sceneBoundsMin;
-@property (nonatomic) vector_float2 sceneBoundsMax;
+@property (nonatomic) simd_float2 sceneBoundsMin;
+@property (nonatomic) simd_float2 sceneBoundsMax;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *fontName;
 @end
@@ -53,17 +53,17 @@
         return nil;
     }
 
-    _paramsBuffer = [device newBufferWithLength:sizeof(SlugParamsGPU)
+    _paramsBuffer = [device newBufferWithLength:sizeof(SlugParams)
                                         options:MTLResourceStorageModeShared];
     if (_paramsBuffer == nil) {
         return nil;
     }
 
     SlugQuadVertex quadVertices[4] = {
-        {.corner = (vector_float2){-1.0f, -1.0f}},
-        {.corner = (vector_float2){1.0f, -1.0f}},
-        {.corner = (vector_float2){-1.0f, 1.0f}},
-        {.corner = (vector_float2){1.0f, 1.0f}},
+        {.corner = (simd_float2){-1.0f, -1.0f}},
+        {.corner = (simd_float2){1.0f, -1.0f}},
+        {.corner = (simd_float2){-1.0f, 1.0f}},
+        {.corner = (simd_float2){1.0f, 1.0f}},
     };
     _quadVertexBuffer = [device newBufferWithBytes:quadVertices
                                             length:sizeof(quadVertices)
@@ -159,7 +159,7 @@
     [texture replaceRegion:region
                mipmapLevel:0
                  withBytes:scene.bandTexelsData.bytes
-               bytesPerRow:scene.bandTextureWidth * sizeof(vector_ushort2)];
+               bytesPerRow:scene.bandTextureWidth * sizeof(simd_ushort2)];
     return texture;
 }
 
@@ -188,8 +188,8 @@
 
     [encoder setRenderPipelineState:self.pipelineState];
     [encoder setVertexBuffer:self.paramsBuffer offset:0 atIndex:SlugBufferIndexParams];
-    [encoder setVertexBuffer:self.quadVertexBuffer offset:0 atIndex:1];
-    [encoder setVertexBuffer:self.vertexBuffer offset:0 atIndex:2];
+    [encoder setVertexBuffer:self.quadVertexBuffer offset:0 atIndex:SlugBufferIndexQuadVertices];
+    [encoder setVertexBuffer:self.vertexBuffer offset:0 atIndex:SlugBufferIndexGlyphInstances];
     [encoder setFragmentTexture:self.curveTexture atIndex:SlugTextureIndexCurve];
     [encoder setFragmentTexture:self.bandTexture atIndex:SlugTextureIndexBand];
 
@@ -207,7 +207,7 @@
     float width = fmaxf((float)viewport.width, 1.0f);
     float height = fmaxf((float)viewport.height, 1.0f);
 
-    vector_float2 content = self.sceneBoundsMax - self.sceneBoundsMin;
+    simd_float2 content = self.sceneBoundsMax - self.sceneBoundsMin;
     float safeWidth = fmaxf(content.x, 0.001f);
     float safeHeight = fmaxf(content.y, 0.001f);
 
@@ -219,14 +219,14 @@
     float sx = (2.0f * pixelsPerEm) / width;
     float sy = (2.0f * pixelsPerEm) / height;
 
-    vector_float2 center = (self.sceneBoundsMin + self.sceneBoundsMax) * 0.5f;
+    simd_float2 center = (self.sceneBoundsMin + self.sceneBoundsMax) * 0.5f;
 
-    SlugParamsGPU params;
-    params.slug_matrix[0] = (vector_float4){sx, 0.0f, 0.0f, -center.x * sx};
-    params.slug_matrix[1] = (vector_float4){0.0f, sy, 0.0f, -center.y * sy};
-    params.slug_matrix[2] = (vector_float4){0.0f, 0.0f, 1.0f, 0.0f};
-    params.slug_matrix[3] = (vector_float4){0.0f, 0.0f, 0.0f, 1.0f};
-    params.slug_viewport = (vector_float4){width, height, 0.0f, 0.0f};
+    SlugParams params;
+    params.slug_matrix[0] = (simd_float4){sx, 0.0f, 0.0f, -center.x * sx};
+    params.slug_matrix[1] = (simd_float4){0.0f, sy, 0.0f, -center.y * sy};
+    params.slug_matrix[2] = (simd_float4){0.0f, 0.0f, 1.0f, 0.0f};
+    params.slug_matrix[3] = (simd_float4){0.0f, 0.0f, 0.0f, 1.0f};
+    params.slug_viewport = (simd_float4){width, height, 0.0f, 0.0f};
 
     memcpy(self.paramsBuffer.contents, &params, sizeof(params));
 }

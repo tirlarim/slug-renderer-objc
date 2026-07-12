@@ -13,8 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) NSUInteger curveTextureHeight;
 @property (nonatomic) NSUInteger bandTextureWidth;
 @property (nonatomic) NSUInteger bandTextureHeight;
-@property (nonatomic) vector_float2 boundsMin;
-@property (nonatomic) vector_float2 boundsMax;
+@property (nonatomic) simd_float2 boundsMin;
+@property (nonatomic) simd_float2 boundsMax;
 
 @end
 

@@ -3,154 +3,137 @@
 #import <CoreText/CoreText.h>
 #import <float.h>
 #import <math.h>
+#import <stddef.h>
+#import <stdint.h>
+#import <string.h>
 
 NSString * const SlugRendererErrorDomain = @"com.tirlarim.slug-renderer";
 NSString * const SlugDefaultText = @"hello world !";
 NSString * const SlugDefaultFontName = @"Helvetica-Bold";
 
 typedef struct {
-    float x;
-    float y;
-} SlugFloat2;
-
-typedef struct {
-    float x;
-    float y;
-    float z;
-    float w;
-} SlugFloat4;
-
-typedef struct {
-    uint32 x;
-    uint32 y;
-} SlugUInt2;
-
-typedef struct {
-    SlugFloat2 p1;
-    SlugFloat2 p2;
-    SlugFloat2 p3;
+    simd_float2 p1;
+    simd_float2 p2;
+    simd_float2 p3;
 } SlugCurve;
 
-static inline float SlugPackUIntAsFloat(uint32 value) {
-    union {
-        uint32 u;
-        float f;
-    } bits;
-    bits.u = value;
-    return bits.f;
-}
-
-static inline SlugUInt2 SlugLinearToTexelCoord(NSUInteger index, NSUInteger width) {
-    SlugUInt2 result;
-    result.x = (uint32)(index % width);
-    result.y = (uint32)(index / width);
+static inline float SlugPackUIntAsFloat(uint32_t value) {
+    float result;
+    memcpy(&result, &value, sizeof(result));
     return result;
 }
 
-static inline uint32 SlugPackGlyphLocation(uint32 x, uint32 y) {
+static inline simd_uint2 SlugLinearToTexelCoord(NSUInteger index, NSUInteger width) {
+    return (simd_uint2){(uint32_t)(index % width), (uint32_t)(index / width)};
+}
+
+static inline uint32_t SlugPackGlyphLocation(uint32_t x, uint32_t y) {
+    NSCAssert(x <= UINT16_MAX && y <= UINT16_MAX,
+              @"Glyph texture location exceeds packed 16-bit coordinates");
     return (x & 0xFFFFU) | ((y & 0xFFFFU) << 16U);
 }
 
-static inline uint32 SlugPackBandInfo(uint32 maxX, uint32 maxY, BOOL evenOddFlag) {
-    uint32 evenOddBits = evenOddFlag ? 0x1000U : 0U;
+static inline uint32_t SlugPackBandInfo(uint32_t maxX, uint32_t maxY, BOOL evenOddFlag) {
+    NSCAssert(maxX <= UINT8_MAX && maxY <= UINT8_MAX,
+              @"Band maximum exceeds packed 8-bit indexes");
+    uint32_t evenOddBits = evenOddFlag ? 0x1000U : 0U;
     return (maxX & 0xFFU) | evenOddBits | ((maxY & 0xFFU) << 16U);
 }
 
-static inline BOOL SlugIsFiniteFloat2(SlugFloat2 value) {
+static inline BOOL SlugIsFiniteFloat2(simd_float2 value) {
     return isfinite(value.x) && isfinite(value.y);
 }
 
-static inline vector_float2 SlugFloat2ToVector(SlugFloat2 value) {
-    return (vector_float2){value.x, value.y};
-}
-
-static inline vector_float4 SlugFloat4ToVector(SlugFloat4 value) {
-    return (vector_float4){value.x, value.y, value.z, value.w};
-}
-
 static inline NSValue *SlugCurveValue(SlugCurve curve) {
-    return [NSValue valueWithBytes:&curve objCType:@encode(SlugCurve)];
+    float components[6] = {
+        curve.p1.x, curve.p1.y,
+        curve.p2.x, curve.p2.y,
+        curve.p3.x, curve.p3.y,
+    };
+    return [NSValue valueWithBytes:components objCType:@encode(float[6])];
 }
 
 static inline SlugCurve SlugCurveFromValue(NSValue *value) {
-    SlugCurve curve;
-    [value getValue:&curve];
-    return curve;
+    float components[6];
+    [value getValue:components size:sizeof(components)];
+    return (SlugCurve){
+        .p1 = {components[0], components[1]},
+        .p2 = {components[2], components[3]},
+        .p3 = {components[4], components[5]},
+    };
 }
 
-static inline NSValue *SlugFloat2Value(SlugFloat2 value) {
-    return [NSValue valueWithBytes:&value objCType:@encode(SlugFloat2)];
+static inline NSValue *SlugFloat2Value(simd_float2 value) {
+    float components[2] = {value.x, value.y};
+    return [NSValue valueWithBytes:components objCType:@encode(float[2])];
 }
 
-static inline SlugFloat2 SlugFloat2FromValue(NSValue *value) {
-    SlugFloat2 result;
-    [value getValue:&result];
-    return result;
+static inline simd_float2 SlugFloat2FromValue(NSValue *value) {
+    float components[2];
+    [value getValue:components size:sizeof(components)];
+    return (simd_float2){components[0], components[1]};
 }
 
-static inline NSValue *SlugFloat4Value(SlugFloat4 value) {
-    return [NSValue valueWithBytes:&value objCType:@encode(SlugFloat4)];
+static inline NSValue *SlugFloat4Value(simd_float4 value) {
+    float components[4] = {value.x, value.y, value.z, value.w};
+    return [NSValue valueWithBytes:components objCType:@encode(float[4])];
 }
 
-static inline SlugFloat4 SlugFloat4FromValue(NSValue *value) {
-    SlugFloat4 result;
-    [value getValue:&result];
-    return result;
+static inline simd_float4 SlugFloat4FromValue(NSValue *value) {
+    float components[4];
+    [value getValue:components size:sizeof(components)];
+    return (simd_float4){components[0], components[1], components[2], components[3]};
 }
 
-static inline NSValue *SlugUInt2Value(SlugUInt2 value) {
-    return [NSValue valueWithBytes:&value objCType:@encode(SlugUInt2)];
+static inline NSValue *SlugUInt2Value(simd_uint2 value) {
+    uint32_t components[2] = {value.x, value.y};
+    return [NSValue valueWithBytes:components objCType:@encode(uint32_t[2])];
 }
 
-static inline SlugUInt2 SlugUInt2FromValue(NSValue *value) {
-    SlugUInt2 result;
-    [value getValue:&result];
-    return result;
+static inline simd_uint2 SlugUInt2FromValue(NSValue *value) {
+    uint32_t components[2];
+    [value getValue:components size:sizeof(components)];
+    return (simd_uint2){components[0], components[1]};
 }
 
-static SlugCurve SlugLineCurve(SlugFloat2 a, SlugFloat2 b) {
+static SlugCurve SlugLineCurve(simd_float2 a, simd_float2 b) {
     SlugCurve curve;
     curve.p1 = a;
-    curve.p2 = (SlugFloat2){(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
+    curve.p2 = (a + b) * 0.5f;
     curve.p3 = b;
     return curve;
 }
 
 typedef struct {
     __unsafe_unretained NSMutableArray<NSValue *> *curves;
-    SlugFloat2 currentPoint;
-    SlugFloat2 contourStart;
+    simd_float2 currentPoint;
+    simd_float2 contourStart;
     BOOL hasCurrentPoint;
     BOOL hasContourStart;
 } SlugPathBuilderState;
 
-static inline SlugFloat2 SlugPointToFloat2(CGPoint point) {
-    return (SlugFloat2){(float)point.x, (float)point.y};
+static inline simd_float2 SlugPointToFloat2(CGPoint point) {
+    return (simd_float2){(float)point.x, (float)point.y};
 }
 
-static inline SlugFloat2 SlugEvaluateCubic(SlugFloat2 p0, SlugFloat2 p1, SlugFloat2 p2, SlugFloat2 p3, float t) {
+static inline simd_float2 SlugEvaluateCubic(simd_float2 p0, simd_float2 p1, simd_float2 p2, simd_float2 p3, float t) {
     float u = 1.0f - t;
     float uu = u * u;
     float tt = t * t;
     float uuu = uu * u;
     float ttt = tt * t;
-    return (SlugFloat2){
-        uuu * p0.x + 3.0f * uu * t * p1.x + 3.0f * u * tt * p2.x + ttt * p3.x,
-        uuu * p0.y + 3.0f * uu * t * p1.y + 3.0f * u * tt * p2.y + ttt * p3.y,
-    };
+    return uuu * p0 + 3.0f * uu * t * p1 + 3.0f * u * tt * p2 + ttt * p3;
 }
 
-static inline float SlugDistance(SlugFloat2 a, SlugFloat2 b) {
-    float dx = b.x - a.x;
-    float dy = b.y - a.y;
-    return sqrtf(dx * dx + dy * dy);
+static inline float SlugDistance(simd_float2 a, simd_float2 b) {
+    return simd_distance(a, b);
 }
 
 static void SlugAppendCubicAsQuadratics(NSMutableArray<NSValue *> *curves,
-                                        SlugFloat2 p0,
-                                        SlugFloat2 p1,
-                                        SlugFloat2 p2,
-                                        SlugFloat2 p3) {
+                                        simd_float2 p0,
+                                        simd_float2 p1,
+                                        simd_float2 p2,
+                                        simd_float2 p3) {
     float roughLength = SlugDistance(p0, p1) + SlugDistance(p1, p2) + SlugDistance(p2, p3);
     NSUInteger segments = (NSUInteger)ceilf(fmaxf(4.0f, fminf(18.0f, roughLength * 6.0f)));
 
@@ -159,13 +142,10 @@ static void SlugAppendCubicAsQuadratics(NSMutableArray<NSValue *> *curves,
         float t1 = (float)(i + 1) / (float)segments;
         float tm = (t0 + t1) * 0.5f;
 
-        SlugFloat2 a = SlugEvaluateCubic(p0, p1, p2, p3, t0);
-        SlugFloat2 b = SlugEvaluateCubic(p0, p1, p2, p3, t1);
-        SlugFloat2 m = SlugEvaluateCubic(p0, p1, p2, p3, tm);
-        SlugFloat2 q = (SlugFloat2){
-            2.0f * m.x - 0.5f * (a.x + b.x),
-            2.0f * m.y - 0.5f * (a.y + b.y),
-        };
+        simd_float2 a = SlugEvaluateCubic(p0, p1, p2, p3, t0);
+        simd_float2 b = SlugEvaluateCubic(p0, p1, p2, p3, t1);
+        simd_float2 m = SlugEvaluateCubic(p0, p1, p2, p3, tm);
+        simd_float2 q = 2.0f * m - 0.5f * (a + b);
 
         SlugCurve curve;
         curve.p1 = a;
@@ -183,7 +163,7 @@ static void SlugPathElementApplier(void *info, const CGPathElement *element) {
 
     switch (element->type) {
         case kCGPathElementMoveToPoint: {
-            SlugFloat2 point = SlugPointToFloat2(element->points[0]);
+            simd_float2 point = SlugPointToFloat2(element->points[0]);
             state->currentPoint = point;
             state->contourStart = point;
             state->hasCurrentPoint = YES;
@@ -194,7 +174,7 @@ static void SlugPathElementApplier(void *info, const CGPathElement *element) {
             if (!state->hasCurrentPoint) {
                 break;
             }
-            SlugFloat2 endPoint = SlugPointToFloat2(element->points[0]);
+            simd_float2 endPoint = SlugPointToFloat2(element->points[0]);
             [state->curves addObject:SlugCurveValue(SlugLineCurve(state->currentPoint, endPoint))];
             state->currentPoint = endPoint;
             break;
@@ -215,16 +195,16 @@ static void SlugPathElementApplier(void *info, const CGPathElement *element) {
             if (!state->hasCurrentPoint) {
                 break;
             }
-            SlugFloat2 c1 = SlugPointToFloat2(element->points[0]);
-            SlugFloat2 c2 = SlugPointToFloat2(element->points[1]);
-            SlugFloat2 endPoint = SlugPointToFloat2(element->points[2]);
+            simd_float2 c1 = SlugPointToFloat2(element->points[0]);
+            simd_float2 c2 = SlugPointToFloat2(element->points[1]);
+            simd_float2 endPoint = SlugPointToFloat2(element->points[2]);
             SlugAppendCubicAsQuadratics(state->curves, state->currentPoint, c1, c2, endPoint);
             state->currentPoint = endPoint;
             break;
         }
         case kCGPathElementCloseSubpath: {
             if (state->hasCurrentPoint && state->hasContourStart) {
-                SlugFloat2 endPoint = state->contourStart;
+                simd_float2 endPoint = state->contourStart;
                 if (SlugDistance(state->currentPoint, endPoint) > FLT_EPSILON) {
                     [state->curves addObject:SlugCurveValue(SlugLineCurve(state->currentPoint, endPoint))];
                 }
@@ -248,8 +228,8 @@ static NSArray<NSValue *> *SlugCurvesForGlyph(CTFontRef font, CGGlyph glyph) {
     NSMutableArray<NSValue *> *curves = [NSMutableArray array];
     SlugPathBuilderState state = {
         .curves = curves,
-        .currentPoint = (SlugFloat2){0.0f, 0.0f},
-        .contourStart = (SlugFloat2){0.0f, 0.0f},
+        .currentPoint = (simd_float2){0.0f, 0.0f},
+        .contourStart = (simd_float2){0.0f, 0.0f},
         .hasCurrentPoint = NO,
         .hasContourStart = NO,
     };
@@ -304,7 +284,7 @@ static NSArray<NSDictionary<NSString *, NSNumber *> *> *SlugShapeGlyphRunsForLin
 
         for (CFIndex glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex) {
             [layout addObject:@{
-                @"glyph": @((uint32)glyphs[glyphIndex]),
+                @"glyph": @((uint32_t)glyphs[glyphIndex]),
                 @"advance": @((float)advances[glyphIndex].width),
             }];
         }
@@ -335,20 +315,20 @@ static SlugPackedScene *SlugMakeEmptyScene(void) {
     scene.curveTexelsData = [NSMutableData dataWithLength:sizeof(simd_half4)];
     scene.bandTextureWidth = 4096;
     scene.bandTextureHeight = 1;
-    scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(vector_ushort2)];
-    scene.boundsMin = (vector_float2){0.0f, 0.0f};
-    scene.boundsMax = (vector_float2){1.0f, 1.0f};
+    scene.bandTexelsData = [NSMutableData dataWithLength:sizeof(simd_ushort2)];
+    scene.boundsMin = (simd_float2){0.0f, 0.0f};
+    scene.boundsMax = (simd_float2){1.0f, 1.0f};
     scene.glyphCount = 0;
     return scene;
 }
 
-static void SlugGlyphBounds(NSArray<NSValue *> *curves, SlugFloat2 *outMin, SlugFloat2 *outMax) {
-    SlugFloat2 minPoint = {FLT_MAX, FLT_MAX};
-    SlugFloat2 maxPoint = {-FLT_MAX, -FLT_MAX};
+static void SlugGlyphBounds(NSArray<NSValue *> *curves, simd_float2 *outMin, simd_float2 *outMax) {
+    simd_float2 minPoint = {FLT_MAX, FLT_MAX};
+    simd_float2 maxPoint = {-FLT_MAX, -FLT_MAX};
 
     for (NSValue *curveValue in curves) {
         SlugCurve curve = SlugCurveFromValue(curveValue);
-        SlugFloat2 points[3] = {curve.p1, curve.p2, curve.p3};
+        simd_float2 points[3] = {curve.p1, curve.p2, curve.p3};
         for (NSUInteger i = 0; i < 3; ++i) {
             minPoint.x = fminf(minPoint.x, points[i].x);
             minPoint.y = fminf(minPoint.y, points[i].y);
@@ -358,8 +338,8 @@ static void SlugGlyphBounds(NSArray<NSValue *> *curves, SlugFloat2 *outMin, Slug
     }
 
     if (!SlugIsFiniteFloat2(minPoint) || !SlugIsFiniteFloat2(maxPoint)) {
-        minPoint = (SlugFloat2){0.0f, 0.0f};
-        maxPoint = (SlugFloat2){1.0f, 1.0f};
+        minPoint = (simd_float2){0.0f, 0.0f};
+        maxPoint = (simd_float2){1.0f, 1.0f};
     }
 
     *outMin = minPoint;
@@ -394,7 +374,7 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
     float baseLineHeight = fmaxf(ascent + descent, 1.0f);
     float lineAdvance = baseLineHeight + ((leading > 0.0f) ? leading : baseLineHeight * 0.2f);
 
-    SlugFloat4 textColor = {0.97f, 0.98f, 1.0f, 1.0f};
+    simd_float4 textColor = {0.97f, 0.98f, 1.0f, 1.0f};
     NSMutableOrderedSet<NSNumber *> *uniqueGlyphs = [[NSMutableOrderedSet alloc] init];
     for (NSDictionary<NSString *, NSNumber *> *entry in layout) {
         [uniqueGlyphs addObject:entry[@"glyph"]];
@@ -443,15 +423,15 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         }
         NSArray<NSValue *> *curves = definition[@"curves"];
 
-        SlugFloat2 boundsMin;
-        SlugFloat2 boundsMax;
+        simd_float2 boundsMin;
+        simd_float2 boundsMax;
         SlugGlyphBounds(curves, &boundsMin, &boundsMax);
 
         NSMutableArray<NSValue *> *curveLocations = [NSMutableArray arrayWithCapacity:curves.count];
         for (NSValue *curveValue in curves) {
             SlugCurve curve = SlugCurveFromValue(curveValue);
 
-            SlugUInt2 curveLoc = SlugLinearToTexelCoord(curveWriteIndex, scene.curveTextureWidth);
+            simd_uint2 curveLoc = SlugLinearToTexelCoord(curveWriteIndex, scene.curveTextureWidth);
             [curveLocations addObject:SlugUInt2Value(curveLoc)];
 
             curveTexels[curveWriteIndex] = (simd_half4){curve.p1.x, curve.p1.y, curve.p2.x, curve.p2.y};
@@ -460,14 +440,14 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         }
 
         NSUInteger glyphStartIndex = bandEntries.count;
-        SlugUInt2 glyphStartCoord = SlugLinearToTexelCoord(glyphStartIndex, scene.bandTextureWidth);
+        simd_uint2 glyphStartCoord = SlugLinearToTexelCoord(glyphStartIndex, scene.bandTextureWidth);
 
-        uint32 curveCount = (uint32)curveLocations.count;
-        uint32 horizontalListOffset = 2;
-        uint32 verticalListOffset = horizontalListOffset + curveCount;
+        uint32_t curveCount = (uint32_t)curveLocations.count;
+        uint32_t horizontalListOffset = 2;
+        uint32_t verticalListOffset = horizontalListOffset + curveCount;
 
-        [bandEntries addObject:SlugUInt2Value((SlugUInt2){curveCount, horizontalListOffset})];
-        [bandEntries addObject:SlugUInt2Value((SlugUInt2){curveCount, verticalListOffset})];
+        [bandEntries addObject:SlugUInt2Value((simd_uint2){curveCount, horizontalListOffset})];
+        [bandEntries addObject:SlugUInt2Value((simd_uint2){curveCount, verticalListOffset})];
 
         NSMutableArray<NSNumber *> *horizontalOrder = [NSMutableArray arrayWithCapacity:curves.count];
         for (NSUInteger i = 0; i < curves.count; ++i) {
@@ -508,7 +488,7 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
         glyphMap[glyphNumber] = @{
             @"texLocationBits": @(SlugPackGlyphLocation(glyphStartCoord.x, glyphStartCoord.y)),
             @"texBandBits": @(SlugPackBandInfo(0, 0, NO)),
-            @"bandTransform": SlugFloat4Value((SlugFloat4){0.0f, 0.0f, 0.0f, 0.0f}),
+            @"bandTransform": SlugFloat4Value((simd_float4){0.0f, 0.0f, 0.0f, 0.0f}),
             @"boundsMin": SlugFloat2Value(boundsMin),
             @"boundsMax": SlugFloat2Value(boundsMax),
             @"color": definition[@"color"],
@@ -516,19 +496,21 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
     }
 
     scene.bandTextureHeight = MAX(1, (bandEntries.count + scene.bandTextureWidth - 1) / scene.bandTextureWidth);
-    scene.bandTexelsData = [NSMutableData dataWithLength:scene.bandTextureWidth * scene.bandTextureHeight * sizeof(vector_ushort2)];
-    vector_ushort2 *bandTexels = (vector_ushort2 *)scene.bandTexelsData.mutableBytes;
+    scene.bandTexelsData = [NSMutableData dataWithLength:scene.bandTextureWidth * scene.bandTextureHeight * sizeof(simd_ushort2)];
+    simd_ushort2 *bandTexels = (simd_ushort2 *)scene.bandTexelsData.mutableBytes;
     for (NSUInteger i = 0; i < bandEntries.count; ++i) {
-        SlugUInt2 value = SlugUInt2FromValue(bandEntries[i]);
-        bandTexels[i] = (vector_ushort2){value.x, value.y};
+        simd_uint2 value = SlugUInt2FromValue(bandEntries[i]);
+        NSCAssert(value.x <= UINT16_MAX && value.y <= UINT16_MAX,
+                  @"Band texture value exceeds RG16Uint capacity");
+        bandTexels[i] = (simd_ushort2){(uint16_t)value.x, (uint16_t)value.y};
     }
 
     scene.verticesData = [NSMutableData data];
     float penX = 0.0f;
     NSInteger currentLine = NSIntegerMin;
     float lineBaseY = 0.0f;
-    SlugFloat2 boundsMin = {FLT_MAX, FLT_MAX};
-    SlugFloat2 boundsMax = {-FLT_MAX, -FLT_MAX};
+    simd_float2 boundsMin = {FLT_MAX, FLT_MAX};
+    simd_float2 boundsMax = {-FLT_MAX, -FLT_MAX};
 
     for (NSDictionary<NSString *, NSNumber *> *entry in layout) {
         NSNumber *glyphNumber = entry[@"glyph"];
@@ -547,80 +529,80 @@ SlugPackedScene *SlugBuildScene(NSString *text, NSString *fontName) {
             continue;
         }
 
-        SlugFloat2 localMin = SlugFloat2FromValue(glyph[@"boundsMin"]);
-        SlugFloat2 localMax = SlugFloat2FromValue(glyph[@"boundsMax"]);
+        simd_float2 localMin = SlugFloat2FromValue(glyph[@"boundsMin"]);
+        simd_float2 localMax = SlugFloat2FromValue(glyph[@"boundsMax"]);
 
-        SlugFloat2 glyphMin = {penX + localMin.x, lineBaseY + localMin.y};
-        SlugFloat2 glyphMax = {penX + localMax.x, lineBaseY + localMax.y};
+        simd_float2 glyphMin = {penX + localMin.x, lineBaseY + localMin.y};
+        simd_float2 glyphMax = {penX + localMax.x, lineBaseY + localMax.y};
 
         boundsMin.x = fminf(boundsMin.x, glyphMin.x);
         boundsMin.y = fminf(boundsMin.y, glyphMin.y);
         boundsMax.x = fmaxf(boundsMax.x, glyphMax.x);
         boundsMax.y = fmaxf(boundsMax.y, glyphMax.y);
 
-        uint32 texLocationBits = (uint32)[glyph[@"texLocationBits"] unsignedIntValue];
-        uint32 texBandBits = (uint32)[glyph[@"texBandBits"] unsignedIntValue];
-        SlugFloat4 bandTransform = SlugFloat4FromValue(glyph[@"bandTransform"]);
-        SlugFloat4 color = SlugFloat4FromValue(glyph[@"color"]);
+        uint32_t texLocationBits = (uint32_t)[glyph[@"texLocationBits"] unsignedIntValue];
+        uint32_t texBandBits = (uint32_t)[glyph[@"texBandBits"] unsignedIntValue];
+        simd_float4 bandTransform = SlugFloat4FromValue(glyph[@"bandTransform"]);
+        simd_float4 color = SlugFloat4FromValue(glyph[@"color"]);
 
         float texZ = SlugPackUIntAsFloat(texLocationBits);
         float texW = SlugPackUIntAsFloat(texBandBits);
         SlugGlyphInstance instance = (SlugGlyphInstance){
-            .objectBounds = (vector_float4){glyphMin.x, glyphMin.y, glyphMax.x, glyphMax.y},
-            .emBounds = (vector_float4){localMin.x, localMin.y, localMax.x, localMax.y},
-            .texMeta = (vector_float4){texZ, texW, 0.0f, 0.0f},
-            .bnd = SlugFloat4ToVector(bandTransform),
-            .col = SlugFloat4ToVector(color),
+            .objectBounds = (simd_float4){glyphMin.x, glyphMin.y, glyphMax.x, glyphMax.y},
+            .emBounds = (simd_float4){localMin.x, localMin.y, localMax.x, localMax.y},
+            .texMeta = (simd_float4){texZ, texW, 0.0f, 0.0f},
+            .bnd = bandTransform,
+            .col = color,
         };
         [scene.verticesData appendBytes:&instance length:sizeof(instance)];
         penX += advance;
     }
 
     if (!SlugIsFiniteFloat2(boundsMin) || !SlugIsFiniteFloat2(boundsMax)) {
-        boundsMin = (SlugFloat2){0.0f, 0.0f};
-        boundsMax = (SlugFloat2){1.0f, 1.0f};
+        boundsMin = (simd_float2){0.0f, 0.0f};
+        boundsMax = (simd_float2){1.0f, 1.0f};
     }
 
     scene.glyphCount = scene.verticesData.length / sizeof(SlugGlyphInstance);
-    scene.boundsMin = SlugFloat2ToVector(boundsMin);
-    scene.boundsMax = SlugFloat2ToVector(boundsMax);
+    scene.boundsMin = boundsMin;
+    scene.boundsMax = boundsMax;
 
     return scene;
 }
 
 MTLVertexDescriptor *SlugMakeVertexDescriptor(void) {
     MTLVertexDescriptor *vertexDescriptor = [[MTLVertexDescriptor alloc] init];
-    vertexDescriptor.attributes[0].format = MTLVertexFormatFloat2;
-    vertexDescriptor.attributes[0].offset = 0;
-    vertexDescriptor.attributes[0].bufferIndex = 1;
+    vertexDescriptor.attributes[SlugVertexAttributeCorner].format = MTLVertexFormatFloat2;
+    vertexDescriptor.attributes[SlugVertexAttributeCorner].offset = offsetof(SlugQuadVertex, corner);
+    vertexDescriptor.attributes[SlugVertexAttributeCorner].bufferIndex = SlugBufferIndexQuadVertices;
 
-    vertexDescriptor.attributes[1].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[1].offset = 0;
-    vertexDescriptor.attributes[1].bufferIndex = 2;
+    vertexDescriptor.attributes[SlugVertexAttributeObjectBounds].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[SlugVertexAttributeObjectBounds].offset = offsetof(SlugGlyphInstance, objectBounds);
+    vertexDescriptor.attributes[SlugVertexAttributeObjectBounds].bufferIndex = SlugBufferIndexGlyphInstances;
 
-    vertexDescriptor.attributes[2].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[2].offset = sizeof(vector_float4);
-    vertexDescriptor.attributes[2].bufferIndex = 2;
+    vertexDescriptor.attributes[SlugVertexAttributeEmBounds].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[SlugVertexAttributeEmBounds].offset = offsetof(SlugGlyphInstance, emBounds);
+    vertexDescriptor.attributes[SlugVertexAttributeEmBounds].bufferIndex = SlugBufferIndexGlyphInstances;
 
-    vertexDescriptor.attributes[3].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[3].offset = sizeof(vector_float4) * 2;
-    vertexDescriptor.attributes[3].bufferIndex = 2;
+    vertexDescriptor.attributes[SlugVertexAttributeTexMeta].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[SlugVertexAttributeTexMeta].offset = offsetof(SlugGlyphInstance, texMeta);
+    vertexDescriptor.attributes[SlugVertexAttributeTexMeta].bufferIndex = SlugBufferIndexGlyphInstances;
 
-    vertexDescriptor.attributes[4].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[4].offset = sizeof(vector_float4) * 3;
-    vertexDescriptor.attributes[4].bufferIndex = 2;
+    vertexDescriptor.attributes[SlugVertexAttributeBand].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[SlugVertexAttributeBand].offset = offsetof(SlugGlyphInstance, bnd);
+    vertexDescriptor.attributes[SlugVertexAttributeBand].bufferIndex = SlugBufferIndexGlyphInstances;
 
-    vertexDescriptor.attributes[5].format = MTLVertexFormatFloat4;
-    vertexDescriptor.attributes[5].offset = sizeof(vector_float4) * 4;
-    vertexDescriptor.attributes[5].bufferIndex = 2;
+    vertexDescriptor.attributes[SlugVertexAttributeColor].format = MTLVertexFormatFloat4;
+    vertexDescriptor.attributes[SlugVertexAttributeColor].offset = offsetof(SlugGlyphInstance, col);
+    vertexDescriptor.attributes[SlugVertexAttributeColor].bufferIndex = SlugBufferIndexGlyphInstances;
 
-    vertexDescriptor.layouts[1].stride = sizeof(SlugQuadVertex);
-    vertexDescriptor.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
-    vertexDescriptor.layouts[1].stepRate = 1;
+    vertexDescriptor.layouts[SlugBufferIndexQuadVertices].stride = sizeof(SlugQuadVertex);
+    vertexDescriptor.layouts[SlugBufferIndexQuadVertices].stepFunction = MTLVertexStepFunctionPerVertex;
+    vertexDescriptor.layouts[SlugBufferIndexQuadVertices].stepRate = 1;
 
-    vertexDescriptor.layouts[2].stride = sizeof(SlugGlyphInstance);
-    vertexDescriptor.layouts[2].stepFunction = MTLVertexStepFunctionPerInstance;
-    vertexDescriptor.layouts[2].stepRate = 1;
+    vertexDescriptor.layouts[SlugBufferIndexGlyphInstances].stride = sizeof(SlugGlyphInstance);
+    vertexDescriptor.layouts[SlugBufferIndexGlyphInstances].stepFunction = MTLVertexStepFunctionPerInstance;
+    vertexDescriptor.layouts[SlugBufferIndexGlyphInstances].stepRate = 1;
     return vertexDescriptor;
 }
 

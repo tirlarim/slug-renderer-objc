@@ -5,23 +5,23 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SlugSceneSummary : NSObject
 
-@property (nonatomic, readonly) NSInteger glyphCount;
-@property (nonatomic, readonly) NSInteger vertexCount;
-@property (nonatomic, readonly) NSInteger curveTextureWidth;
-@property (nonatomic, readonly) NSInteger curveTextureHeight;
-@property (nonatomic, readonly) NSInteger bandTextureWidth;
-@property (nonatomic, readonly) NSInteger bandTextureHeight;
-@property (nonatomic, readonly) vector_float2 boundsMin;
-@property (nonatomic, readonly) vector_float2 boundsMax;
+@property (nonatomic, readonly) NSUInteger glyphCount;
+@property (nonatomic, readonly) NSUInteger vertexCount;
+@property (nonatomic, readonly) NSUInteger curveTextureWidth;
+@property (nonatomic, readonly) NSUInteger curveTextureHeight;
+@property (nonatomic, readonly) NSUInteger bandTextureWidth;
+@property (nonatomic, readonly) NSUInteger bandTextureHeight;
+@property (nonatomic, readonly) simd_float2 boundsMin;
+@property (nonatomic, readonly) simd_float2 boundsMax;
 
-- (instancetype)initWithGlyphCount:(NSInteger)glyphCount
-                       vertexCount:(NSInteger)vertexCount
-                 curveTextureWidth:(NSInteger)curveTextureWidth
-                curveTextureHeight:(NSInteger)curveTextureHeight
-                  bandTextureWidth:(NSInteger)bandTextureWidth
-                 bandTextureHeight:(NSInteger)bandTextureHeight
-                         boundsMin:(vector_float2)boundsMin
-                         boundsMax:(vector_float2)boundsMax;
+- (instancetype)initWithGlyphCount:(NSUInteger)glyphCount
+                       vertexCount:(NSUInteger)vertexCount
+                 curveTextureWidth:(NSUInteger)curveTextureWidth
+                curveTextureHeight:(NSUInteger)curveTextureHeight
+                  bandTextureWidth:(NSUInteger)bandTextureWidth
+                 bandTextureHeight:(NSUInteger)bandTextureHeight
+                         boundsMin:(simd_float2)boundsMin
+                         boundsMax:(simd_float2)boundsMax;
 
 @end
 

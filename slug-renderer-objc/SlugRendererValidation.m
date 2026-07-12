@@ -107,12 +107,12 @@
 
 + (SlugSceneSummary *)sceneSummaryForText:(NSString *)text fontName:(NSString *)fontName {
     SlugPackedScene *scene = SlugBuildScene(text, fontName);
-    return [[SlugSceneSummary alloc] initWithGlyphCount:(NSInteger)scene.glyphCount
-                                            vertexCount:(NSInteger)(scene.glyphCount * 4)
-                                      curveTextureWidth:(NSInteger)scene.curveTextureWidth
-                                     curveTextureHeight:(NSInteger)scene.curveTextureHeight
-                                       bandTextureWidth:(NSInteger)scene.bandTextureWidth
-                                      bandTextureHeight:(NSInteger)scene.bandTextureHeight
+    return [[SlugSceneSummary alloc] initWithGlyphCount:scene.glyphCount
+                                            vertexCount:scene.glyphCount * 4
+                                      curveTextureWidth:scene.curveTextureWidth
+                                     curveTextureHeight:scene.curveTextureHeight
+                                       bandTextureWidth:scene.bandTextureWidth
+                                      bandTextureHeight:scene.bandTextureHeight
                                               boundsMin:scene.boundsMin
                                               boundsMax:scene.boundsMax];
 }

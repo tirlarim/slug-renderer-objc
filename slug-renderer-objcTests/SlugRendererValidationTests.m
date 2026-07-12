@@ -28,7 +28,21 @@
     XCTAssertEqual(scene.curveTexelsData.length,
                    scene.curveTextureWidth * scene.curveTextureHeight * sizeof(simd_half4));
     XCTAssertEqual(scene.bandTexelsData.length,
-                   scene.bandTextureWidth * scene.bandTextureHeight * sizeof(vector_ushort2));
+                   scene.bandTextureWidth * scene.bandTextureHeight * sizeof(simd_ushort2));
+}
+
+- (void)testSharedGPUTypeLayouts {
+    XCTAssertEqual(sizeof(SlugQuadVertex), 8U);
+    XCTAssertEqual(sizeof(SlugGlyphInstance), 80U);
+    XCTAssertEqual(sizeof(SlugParams), 80U);
+
+    MTLVertexDescriptor *descriptor = SlugMakeVertexDescriptor();
+    XCTAssertEqual(descriptor.attributes[SlugVertexAttributeObjectBounds].offset,
+                   offsetof(SlugGlyphInstance, objectBounds));
+    XCTAssertEqual(descriptor.attributes[SlugVertexAttributeColor].offset,
+                   offsetof(SlugGlyphInstance, col));
+    XCTAssertEqual(descriptor.layouts[SlugBufferIndexGlyphInstances].stride,
+                   sizeof(SlugGlyphInstance));
 }
 
 - (void)testSceneBuilderIncludesAvailableGlyphs {

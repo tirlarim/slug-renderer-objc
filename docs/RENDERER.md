@@ -85,7 +85,7 @@ Changing `renderText` or `renderFontName` rebuilds scene data immediately.
 
 - `SlugCurve`: one quadratic curve (`p1`, `p2`, `p3`).
 - `SlugVertex`: one vertex payload consumed by shaders (`pos`, `tex`, `jac`, `bnd`, `col`).
-- `SlugParamsGPU`: matrix + viewport uniform block.
+- `SlugParams`: shared CPU/Metal matrix + viewport uniform block.
 - `SlugPackedScene`: CPU container for fully packed scene resources.
 
 ## Scene Building Details
